@@ -20,7 +20,7 @@ jobs:
       sha: ${{ steps.identity.outputs.sha }}
     steps:
       - name: Check out the requested tag
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
           ref: ${{ inputs.tag }}
           fetch-depth: 0
@@ -54,7 +54,7 @@ jobs:
       contents: read
     steps:
       - name: Check out the validated tag
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
           ref: ${{ needs.validate-tag.outputs.sha }}
           fetch-depth: 0
@@ -64,7 +64,7 @@ jobs:
         run: test "$(git rev-parse HEAD)" = "${{ needs.validate-tag.outputs.sha }}"
 
       - name: Install the native UCRT64 toolchain
-        uses: msys2/setup-msys2@ec48f7c5447b3140e2b088413ae3a55687bccb6e # v2
+        uses: msys2/setup-msys2@3c51bf698df1e37b2261f53cb67797b97761185c # v2.34.0
         with:
           msystem: UCRT64
           update: true
@@ -100,7 +100,7 @@ jobs:
             --version "$RELEASE_VERSION"
 
       - name: Upload Windows release candidate
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         with:
           name: aphelion-${{ needs.validate-tag.outputs.version }}-windows
           if-no-files-found: error
@@ -116,7 +116,7 @@ jobs:
       contents: read
     steps:
       - name: Check out the validated tag
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
           ref: ${{ needs.validate-tag.outputs.sha }}
           fetch-depth: 0
@@ -128,7 +128,7 @@ jobs:
         run: sudo apt-get update && sudo apt-get install --no-install-recommends --yes binutils build-essential file libssl-dev
 
       - name: Set up Python and pytest
-        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
         with:
           python-version: "3.11"
 
@@ -152,7 +152,7 @@ jobs:
             --version "$RELEASE_VERSION"
 
       - name: Upload Linux release candidate
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         with:
           name: aphelion-${{ needs.validate-tag.outputs.version }}-linux
           if-no-files-found: error
@@ -168,18 +168,18 @@ jobs:
       contents: read
     steps:
       - name: Check out the release verifier
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
           ref: ${{ needs.validate-tag.outputs.sha }}
           fetch-depth: 0
 
       - name: Set up Python for archive verification
-        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
         with:
           python-version: "3.11"
 
       - name: Download Windows release candidate
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           name: aphelion-${{ needs.validate-tag.outputs.version }}-windows
           path: downloaded
@@ -221,18 +221,18 @@ jobs:
       contents: read
     steps:
       - name: Check out the release verifier
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
           ref: ${{ needs.validate-tag.outputs.sha }}
           fetch-depth: 0
 
       - name: Set up Python for archive verification
-        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
         with:
           python-version: "3.11"
 
       - name: Download Linux release candidate
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           name: aphelion-${{ needs.validate-tag.outputs.version }}-linux
           path: downloaded
@@ -269,14 +269,20 @@ jobs:
     permissions:
       contents: write
     steps:
+      - name: Check out the validated tag for release notes
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          ref: ${{ needs.validate-tag.outputs.sha }}
+          fetch-depth: 1
+
       - name: Download Windows candidate
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           name: aphelion-${{ needs.validate-tag.outputs.version }}-windows
           path: dist
 
       - name: Download Linux candidate
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           name: aphelion-${{ needs.validate-tag.outputs.version }}-linux
           path: dist
@@ -295,9 +301,18 @@ jobs:
           RELEASE_VERSION: ${{ needs.validate-tag.outputs.version }}
         run: |
           set -euo pipefail
+          notes_file="docs/release-notes/${RELEASE_TAG}.md"
+          if [[ -f "$notes_file" ]]; then
+            echo "Using curated release notes from $notes_file"
+            notes_args=(--notes-file "$notes_file")
+          else
+            echo "No $notes_file; falling back to generated notes"
+            notes_args=(--generate-notes)
+          fi
           gh release create "$RELEASE_TAG" \
             --repo "$GITHUB_REPOSITORY" --verify-tag \
-            --title "Aphelion $RELEASE_VERSION" --generate-notes \
+            --title "Aphelion $RELEASE_VERSION" \
+            "${notes_args[@]}" \
             "dist/aphelion-${RELEASE_VERSION}-windows.zip" \
             "dist/aphelion-${RELEASE_VERSION}-windows.zip.sha256" \
             "dist/aphelion-${RELEASE_VERSION}-linux.tar.gz" \
