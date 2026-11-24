@@ -211,9 +211,17 @@ must match `version.h`, both native binaries, and both package manifests. The
 workflow builds and packages both supported targets, then uploads only
 reviewable Actions artifacts until the final `public-release` environment job.
 That protected job verifies the archive sidecars and creates the GitHub
-Release with `--verify-tag`; it never creates or pushes a tag. Configure branch
-and required-review protection for the `public-release` environment before
-enabling public distribution.
+Release with `--verify-tag`; it never creates or pushes a tag.
+
+Release notes come from `docs/release-notes/vX.Y.Z.md` when that file exists at
+the tagged commit, so the published body is reviewed in the same commit as the
+release. Without that file the job falls back to `gh --generate-notes`, which
+only lists commit and pull-request titles. Commit the notes file before tagging.
+
+The `public-release` environment uses a custom deployment branch policy that
+allows the `main` branch and `v*` tags only. Required reviewers need at least
+two collaborators, because GitHub does not let the person who triggered a
+deployment approve it; enable them once a second trusted reviewer exists.
 
 The Stage 1 packaging jobs invoke the standard-library-only
 `tools/verify_release_archive.py` after creating each archive and before upload.
