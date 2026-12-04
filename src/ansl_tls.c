@@ -1,3 +1,14 @@
+/* Target the OpenSSL 3.0 API surface so this file also builds against OpenSSL
+ * 4.x.  OpenSSL 4.0/4.1 deprecate SSL_set1_host(), X509_cmp_current_time(),
+ * and the standalone X509_check_*() helpers; their recommended replacements
+ * either require a different verification flow or do not expose the same
+ * standalone leaf-certificate query.  The functions remain available in 4.x,
+ * so declare the 3.0 compatibility level instead of scattering version
+ * checks or disabling deprecation warnings globally. */
+#ifndef OPENSSL_API_COMPAT
+#define OPENSSL_API_COMPAT 0x30000000L
+#endif
+
 #include "ansl_internal.h"
 
 #include <limits.h>
@@ -53,7 +64,7 @@ static bool tls_certificate_self_signed(X509 *certificate) {
     return result;
 }
 
-static void tls_name_text(X509_NAME *name, char *buffer, size_t size) {
+static void tls_name_text(const X509_NAME *name, char *buffer, size_t size) {
     BIO *bio;
     char *data = NULL;
     long length;
