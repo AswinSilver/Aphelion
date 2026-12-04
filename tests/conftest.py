@@ -113,6 +113,14 @@ def test_cflags():
     return split_arguments(os.environ.get("APHELION_TEST_CFLAGS", ""))
 
 
+def acsl_enabled():
+    return os.environ.get("APHELION_TEST_ACSL", "1") != "0"
+
+
+def ansl_tls_enabled():
+    return os.environ.get("APHELION_TEST_ANSL_TLS", "1") != "0"
+
+
 def native_executable_name(stem):
     return stem + (".exe" if WINDOWS else "")
 
@@ -188,7 +196,8 @@ def crypto_libraries():
     root = openssl_root()
     if root is not None and (root / "lib").is_dir():
         libraries.append(f"-L{root / 'lib'}")
-    libraries.extend(["-lssl", "-lcrypto"])
+    if acsl_enabled() or ansl_tls_enabled():
+        libraries.extend(["-lssl", "-lcrypto"])
     libraries.extend(["-lws2_32"] if WINDOWS else ["-pthread"])
     return libraries
 

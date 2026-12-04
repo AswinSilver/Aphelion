@@ -45,15 +45,18 @@ supported target.
 
 ## Installation
 
-ACSL is part of the normal Aphelion build, so there is nothing to install for
-end users beyond the Aphelion package itself.
+ACSL is part of the default Aphelion build, so there is nothing to install for
+end users beyond the Aphelion package itself. It can be omitted at build time
+with `APHELION_ENABLE_ACSL=OFF` (CMake) or `APHELION_ENABLE_ACSL=0` (Make); the
+module then reports a clear unavailable-build diagnostic.
 
 ### Build requirements
 
 - A C11 compiler and the platform C runtime.
 - OpenSSL 3.0 or newer development headers.  ACSL itself calls only
-  `libcrypto`; the full Aphelion binary also links `libssl` because the separate
-  ANSL module provides TLS support.
+  `libcrypto`; the default full Aphelion binary also links `libssl` because the
+  separate ANSL TLS option is enabled. Disable ANSL TLS independently with
+  `APHELION_ENABLE_ANSL_TLS=OFF` if `libssl` is unavailable.
 - No separate Argon2 package: `third_party/argon2` contains the pinned upstream
   source (tag `20190702`) and is compiled into the binary.
 
@@ -82,15 +85,17 @@ gcc -std=c11 -Wall -Wextra -Wpedantic -Werror \
 
 `OPENSSL_CFLAGS` and `OPENSSL_LIBS` override OpenSSL discovery in the
 `Makefile`; CMake uses
-`find_package(OpenSSL 3.0 REQUIRED COMPONENTS Crypto SSL)` and honours
+`find_package(OpenSSL 3.0 REQUIRED COMPONENTS Crypto [SSL])` — the `SSL`
+component is requested only when `APHELION_ENABLE_ANSL_TLS` is on — and honours
 `OpenSSL_ROOT_DIR`.
 
 ### Runtime dependencies
 
-`libcrypto` is required for ACSL and is linked dynamically.  The full Aphelion
-binary also links `libssl` for ANSL/TLS, so both OpenSSL runtime libraries are
-present in packaged builds.  End users do not need a compiler or development
-headers, but those runtime libraries must be available:
+`libcrypto` is required for ACSL and is linked dynamically.  When ANSL TLS is
+enabled, the full Aphelion binary also links `libssl`, so both OpenSSL runtime
+libraries are present in default packaged builds.  End users do not need a
+compiler or development headers, but those runtime libraries must be available
+for configurations that include them:
 
 - **Linux x64**: the distribution's `libssl.so.3` and `libcrypto.so.3`
   (OpenSSL 3.x) or the equivalent OpenSSL 4 runtime, normally installed by

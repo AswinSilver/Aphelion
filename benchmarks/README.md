@@ -89,6 +89,23 @@ integer arithmetic produce the correct result over ~30 million calls without
 exhausting the VM stack or leaking memory. It does not show competitive
 performance, and no claim of competitive performance is made.
 
+### Verification rerun
+
+After the optional-build changes, the same workload was rerun on the same
+Windows/AMD64 machine with a freshly built `-O2` Aphelion binary. Lua was not on
+`PATH`, so that row was omitted rather than invented:
+
+| Language | Median | Min | Max |
+| --- | ---: | ---: | ---: |
+| CPython 3.11.9 | 1.303 s | 1.295 s | 1.349 s |
+| Aphelion `-O2` | 9.627 s | 9.554 s | 9.703 s |
+
+This is consistent with the table above (normal run-to-run variation on the same
+host). The committed `results.json` remains the complete three-language run
+because it is the only measurement here that includes Lua. The benchmark sources,
+warm-up, five measured fresh processes, output verification, and median logic
+were unchanged.
+
 ### Reproducibility limits
 
 - Only the Windows i686 build above has been measured locally. Linux x64 and

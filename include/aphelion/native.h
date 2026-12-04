@@ -12,6 +12,7 @@
  */
 
 #include "aphelion/ast.h"
+#include "aphelion/features.h"
 #include "aphelion/value.h"
 
 #include <stdbool.h>
@@ -23,6 +24,12 @@ extern "C" {
 #endif
 
 #define APHELION_NATIVE_MAX_ARITY 8u
+
+/* ACSL is registered first so existing .apb files keep their native indices.
+ * The count is part of the ABI even in builds that omit ACSL: the registry
+ * reserves the same index range and reports those slots as unavailable.  A
+ * static assertion in acsl.c keeps this value in sync with the real table. */
+#define APHELION_ACSL_FUNCTION_COUNT 39u
 
 typedef enum AphelionNativeParam {
     APHELION_NATIVE_PARAM_TEXT = 0,
@@ -61,6 +68,19 @@ static inline unsigned aphelion_native_module_flag(const char *name) {
 
 static inline bool aphelion_native_module_known(const char *name) {
     return aphelion_native_module_flag(name) != 0u;
+}
+
+/* Whether the requested module was compiled into this binary.  ANSL is always
+ * present; ACSL is optional because it is the only module that needs libcrypto.
+ * The caller decides how to report an unavailable import. */
+static inline bool aphelion_native_module_available(unsigned flag) {
+    if (flag == APHELION_NATIVE_MODULE_ACSL) {
+        return APHELION_ENABLE_ACSL != 0;
+    }
+    if (flag == APHELION_NATIVE_MODULE_ANSL) {
+        return true;
+    }
+    return false;
 }
 
 static inline unsigned aphelion_native_module_flag_n(const char *name,

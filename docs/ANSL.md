@@ -43,7 +43,11 @@ headers it received.
 ### Build requirements
 
 - A C11 compiler and the platform C runtime.
-- OpenSSL 3.0 or newer development headers, `libssl`, and `libcrypto`.
+- OpenSSL 3.0 or newer development headers, `libssl`, and `libcrypto` for the
+  `tls_*` functions only. IP/CIDR/DNS/TCP/HTTP inspection needs no OpenSSL.
+  Disable TLS with `APHELION_ENABLE_ANSL_TLS=OFF` (CMake) or
+  `APHELION_ENABLE_ANSL_TLS=0` (Make); `tls_*` calls then report an explicit
+  unavailable-build diagnostic.
 - A POSIX thread library on Linux (`-pthread`); Windows uses `ws2_32`.
 - Argon2 is vendored for ACSL, so no separate Argon2 package is needed.
 
@@ -52,6 +56,12 @@ Linux (Debian/Ubuntu):
 ```sh
 sudo apt install build-essential libssl-dev
 make build
+```
+
+A no-OpenSSL ANSL build (TLS disabled):
+
+```sh
+make APHELION_ENABLE_ANSL_TLS=0 build
 ```
 
 Windows (MSYS2 UCRT64):
@@ -78,14 +88,14 @@ gcc -std=c11 -Wall -Wextra -Wpedantic -Werror \
 
 `OPENSSL_CFLAGS` and `OPENSSL_LIBS` override OpenSSL discovery in the
 `Makefile`; CMake uses
-`find_package(OpenSSL 3.0 REQUIRED COMPONENTS Crypto SSL)` and honours
-`OpenSSL_ROOT_DIR`.
+`find_package(OpenSSL 3.0 REQUIRED COMPONENTS Crypto SSL)` only when ANSL TLS is
+enabled, and honours `OpenSSL_ROOT_DIR`.
 
 ### Runtime dependencies
 
-`libssl` and `libcrypto` are linked dynamically.  End users do not need a
-compiler or development headers, but both OpenSSL runtime libraries must be
-available:
+When ANSL TLS is enabled, `libssl` and `libcrypto` are linked dynamically.  End
+users do not need a compiler or development headers, but both OpenSSL runtime
+libraries must be available:
 
 - **Linux x64**: the distribution's `libssl.so.3` and `libcrypto.so.3`
   (OpenSSL 3.x) or the equivalent OpenSSL 4 runtime, normally installed by

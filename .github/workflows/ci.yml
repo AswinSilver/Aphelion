@@ -61,6 +61,54 @@ jobs:
           done
           ctest --test-dir "build Release" -C Release --output-on-failure --no-tests=error
 
+  windows-minimal:
+    name: Windows MinGW minimal build without OpenSSL
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      - uses: msys2/setup-msys2@3c51bf698df1e37b2261f53cb67797b97761185c # v2.34.0
+        with:
+          msystem: UCRT64
+          update: true
+          install: >-
+            file
+            make
+            mingw-w64-ucrt-x86_64-gcc
+            mingw-w64-ucrt-x86_64-make
+            mingw-w64-ucrt-x86_64-cmake
+            mingw-w64-ucrt-x86_64-python
+            mingw-w64-ucrt-x86_64-python-pytest
+      - name: Build and test without OpenSSL
+        shell: msys2 {0}
+        env:
+          CFLAGS: ""
+          CPPFLAGS: ""
+          LDFLAGS: ""
+        run: |
+          set -euo pipefail
+          test "$MSYSTEM" = UCRT64
+          test "$(gcc -dumpmachine)" = x86_64-w64-mingw32
+          # The UCRT64 Python package depends on the OpenSSL runtime package, so
+          # headers may exist in the prefix. The link and import checks below
+          # prove this build does not use them.
+          native_cc="$(cygpath -m "$(command -v gcc)")"
+          native_python="$(cygpath -m "$(command -v python)")"
+          native_make="$(cygpath -m "$(command -v mingw32-make)")"
+          mingw32-make OS=Windows_NT CC="$native_cc" PYTHON="$native_python" \
+            CPPFLAGS=-Iinclude CFLAGS= LDFLAGS= \
+            APHELION_ENABLE_ACSL=0 APHELION_ENABLE_ANSL_TLS=0 build
+          python -c "import subprocess, sys; data = subprocess.check_output(['objdump', '-p', sys.argv[1]], text=True).lower(); assert 'pei-x86-64' in data, data; assert not any(name in data for name in ('libssl', 'libcrypto', 'msys-2.0.dll', 'cygwin1.dll')), data" aphelion.exe
+          APHELION_TEST_EXECUTABLE="$(cygpath -m "$PWD/aphelion.exe")" \
+          APHELION_TEST_ACSL=0 APHELION_TEST_ANSL_TLS=0 \
+            python -m pytest -q tests/test_minimal_build.py
+          cmake -S . -B "build minimal" -G "MinGW Makefiles" \
+            "-DCMAKE_C_COMPILER=$native_cc" "-DCMAKE_MAKE_PROGRAM=$native_make" \
+            "-DPython3_EXECUTABLE=$native_python" \
+            -DAPHELION_ENABLE_ACSL=OFF -DAPHELION_ENABLE_ANSL_TLS=OFF \
+            -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON
+          cmake --build "build minimal" --config Release --parallel
+          ctest --test-dir "build minimal" -C Release --output-on-failure --no-tests=error
+
   build-test:
     name: Strict GCC, pytest, and CLI smoke tests
     runs-on: ubuntu-latest
@@ -106,6 +154,56 @@ jobs:
           file build/aphelion
           case "$(file -b build/aphelion)" in *ELF*) ;; *) exit 1 ;; esac
           ctest --test-dir build -C Release --output-on-failure --no-tests=error
+
+  linux-minimal:
+    name: GCC minimal build without OpenSSL
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out source
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+
+      - name: Set up Python
+        uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
+        with:
+          python-version: "3.x"
+
+      - name: Install pytest and CMake without OpenSSL development files
+        run: |
+          python -m pip install --disable-pip-version-check pytest
+          sudo apt-get update
+          sudo apt-get install --no-install-recommends --yes cmake
+          sudo apt-get remove --purge --yes libssl-dev || true
+          test ! -e /usr/include/openssl/evp.h
+
+      - name: Build and test without OpenSSL
+        env:
+          CC: gcc
+          APHELION_TEST_EXECUTABLE: ${{ github.workspace }}/aphelion
+          APHELION_TEST_ACSL: "0"
+          APHELION_TEST_ANSL_TLS: "0"
+        run: |
+          set -euo pipefail
+          gcc --version
+          make CC=gcc APHELION_ENABLE_ACSL=0 APHELION_ENABLE_ANSL_TLS=0 build
+          file aphelion
+          case "$(file -b aphelion)" in *ELF*) ;; *) exit 1 ;; esac
+          ldd aphelion
+          if ldd aphelion | grep -E 'libssl|libcrypto'; then
+            echo "minimal build must not link OpenSSL" >&2
+            exit 1
+          fi
+          python -m pytest -q tests/test_minimal_build.py
+          cmake -S . -B build-minimal -DCMAKE_C_COMPILER=gcc \
+            "-DPython3_EXECUTABLE=$(command -v python)" \
+            -DAPHELION_ENABLE_ACSL=OFF -DAPHELION_ENABLE_ANSL_TLS=OFF \
+            -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON
+          cmake --build build-minimal --config Release --parallel
+          ldd build-minimal/aphelion
+          if ldd build-minimal/aphelion | grep -E 'libssl|libcrypto'; then
+            echo "minimal CMake build must not link OpenSSL" >&2
+            exit 1
+          fi
+          ctest --test-dir build-minimal -C Release --output-on-failure --no-tests=error
 
   sanitizer:
     name: GCC sanitizers (Linux toolchain)
