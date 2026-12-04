@@ -20,6 +20,8 @@ Core build:
 
 - A C11 compiler. The current workflows build with GCC; Clang and MSVC are not
   covered by them and are not claimed as validated toolchains.
+- GNU Make 4.0 or newer when building with the Makefile (it uses `$(file)` to
+  detect changed feature and compiler flags); CMake does not require GNU Make.
 - Python 3.10+ with pytest only when `BUILD_TESTING=ON` or `make test` is used.
 - On Linux, `pthread` and `libm` come from the system toolchain.
 - On Windows, the native Win32 socket and shell libraries (`ws2_32`,

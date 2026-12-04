@@ -5,6 +5,7 @@ aphelion.exe
 __pycache__/
 .pytest_cache/
 *.d
+/.aphelion-build-flags
 /aphelion-sanitize
 /aphelion-sanitize.exe
 /build/
