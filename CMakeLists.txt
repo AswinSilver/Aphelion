@@ -5,19 +5,28 @@ set(CMAKE_C_STANDARD 11)
 set(CMAKE_C_STANDARD_REQUIRED ON)
 set(CMAKE_C_EXTENSIONS OFF)
 
+option(APHELION_ENABLE_ACSL
+       "Build Aphelion with ACSL support (requires OpenSSL libcrypto)" ON)
+option(APHELION_ENABLE_ANSL_TLS
+       "Build Aphelion with ANSL TLS support (requires OpenSSL libssl)" ON)
+
+if(APHELION_ENABLE_ACSL)
+    set(APHELION_ACSL_VALUE 1)
+else()
+    set(APHELION_ACSL_VALUE 0)
+endif()
+if(APHELION_ENABLE_ANSL_TLS)
+    set(APHELION_ANSL_TLS_VALUE 1)
+else()
+    set(APHELION_ANSL_TLS_VALUE 0)
+endif()
+
 set(APHELION_SOURCES
-    src/acsl.c
-    src/acsl_argon2.c
-    src/acsl_cipher.c
-    src/acsl_hash.c
-    src/acsl_key.c
-    src/acsl_random.c
     src/ansl.c
     src/ansl_dns.c
     src/ansl_http.c
     src/ansl_ip.c
     src/ansl_tcp.c
-    src/ansl_tls.c
     src/ansl_util.c
     src/ast.c
     src/bytecode.c
@@ -34,15 +43,51 @@ set(APHELION_SOURCES
     src/vm.c
 )
 
-find_package(OpenSSL 3.0 REQUIRED COMPONENTS Crypto SSL)
+if(APHELION_ENABLE_ACSL)
+    list(APPEND APHELION_SOURCES
+        src/acsl.c
+        src/acsl_argon2.c
+        src/acsl_cipher.c
+        src/acsl_hash.c
+        src/acsl_key.c
+        src/acsl_random.c
+    )
+endif()
+
+if(APHELION_ENABLE_ANSL_TLS)
+    list(APPEND APHELION_SOURCES src/ansl_tls.c)
+else()
+    # Keeps ANSL's native indices stable while returning a clear runtime error
+    # for bytecode that calls a TLS function directly.
+    list(APPEND APHELION_SOURCES src/ansl_tls_stub.c)
+endif()
+
+if(APHELION_ENABLE_ACSL AND APHELION_ENABLE_ANSL_TLS)
+    find_package(OpenSSL 3.0 REQUIRED COMPONENTS Crypto SSL)
+elseif(APHELION_ENABLE_ACSL)
+    find_package(OpenSSL 3.0 REQUIRED COMPONENTS Crypto)
+elseif(APHELION_ENABLE_ANSL_TLS)
+    find_package(OpenSSL 3.0 REQUIRED COMPONENTS Crypto SSL)
+endif()
 
 add_executable(aphelion ${APHELION_SOURCES})
 target_compile_features(aphelion PRIVATE c_std_11)
+target_compile_definitions(aphelion PRIVATE
+    APHELION_ENABLE_ACSL=${APHELION_ACSL_VALUE}
+    APHELION_ENABLE_ANSL_TLS=${APHELION_ANSL_TLS_VALUE}
+)
 target_include_directories(aphelion PRIVATE
     "${CMAKE_CURRENT_SOURCE_DIR}/include"
-    "${CMAKE_CURRENT_SOURCE_DIR}/third_party/argon2/include"
 )
-target_link_libraries(aphelion PRIVATE OpenSSL::SSL OpenSSL::Crypto)
+if(APHELION_ENABLE_ACSL)
+    target_include_directories(aphelion PRIVATE
+        "${CMAKE_CURRENT_SOURCE_DIR}/third_party/argon2/include"
+    )
+    target_link_libraries(aphelion PRIVATE OpenSSL::Crypto)
+endif()
+if(APHELION_ENABLE_ANSL_TLS)
+    target_link_libraries(aphelion PRIVATE OpenSSL::SSL)
+endif()
 set_target_properties(aphelion PROPERTIES
     C_STANDARD 11
     C_STANDARD_REQUIRED YES
@@ -124,6 +169,8 @@ if(BUILD_TESTING)
     set(APHELION_TEST_ENVIRONMENT
         "APHELION_TEST_EXECUTABLE=$<TARGET_FILE:aphelion>"
         "CC=${APHELION_TEST_CC}"
+        "APHELION_TEST_ACSL=${APHELION_ACSL_VALUE}"
+        "APHELION_TEST_ANSL_TLS=${APHELION_ANSL_TLS_VALUE}"
     )
     if(APHELION_ENABLE_SANITIZERS)
         list(APPEND APHELION_TEST_ENVIRONMENT
@@ -132,10 +179,18 @@ if(BUILD_TESTING)
             "UBSAN_OPTIONS=halt_on_error=1"
         )
     endif()
+    if(APHELION_ENABLE_ACSL AND APHELION_ENABLE_ANSL_TLS)
+        set(APHELION_TEST_SELECTION "")
+    else()
+        # The full suite builds helper executables that require the optional
+        # OpenSSL-backed modules.  Minimal configurations run the focused
+        # contract tests against the configured binary instead.
+        set(APHELION_TEST_SELECTION "tests/test_minimal_build.py")
+    endif()
     add_test(
         NAME aphelion_pytest
         COMMAND "${CMAKE_COMMAND}" -E env ${APHELION_TEST_ENVIRONMENT}
-                "${Python3_EXECUTABLE}" -m pytest -q
+                "${Python3_EXECUTABLE}" -m pytest -q ${APHELION_TEST_SELECTION}
     )
     set_tests_properties(aphelion_pytest PROPERTIES
         WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"

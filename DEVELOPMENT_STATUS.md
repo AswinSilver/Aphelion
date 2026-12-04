@@ -1,6 +1,57 @@
 # Aphelion development status
 
-## Current state — 0.2.0 Records and presentation pass (2026-12-03)
+## Current state — 0.2.1 optional ACSL and ANSL TLS (2026-12-04)
+
+All work is local on branch `improvement/v0.2.1`; no commit, push, merge, tag,
+or release has been performed in this pass. The `v0.1.0` tag is untouched and no
+`v0.2.1` tag or release exists.
+
+### Implemented in this pass
+
+- New `APHELION_ENABLE_ACSL` build option, default on. When off, ACSL sources,
+  registration, OpenSSL headers, and `libcrypto` linkage are omitted. ACSL's
+  native index range is reserved and the static assertion in `src/acsl.c` keeps
+  the reservation in sync, so ANSL indices in existing `.apb` files do not move.
+- New independent `APHELION_ENABLE_ANSL_TLS` build option, default on. When off,
+  `ansl_tls.c` and `libssl` are omitted; a stub keeps ANSL's registry shape and
+  returns an explicit runtime diagnostic for bytecode that calls `tls_*`
+  directly, while the semantic checker rejects those calls at compile time.
+- ANSL IP/CIDR/DNS/TCP/HTTP remain available in every configuration.
+- `summon acsl` in an ACSL-less build reports
+  `native module 'acsl' is unavailable in this build; rebuild with
+  APHELION_ENABLE_ACSL=ON` instead of crashing or silently doing nothing.
+- Makefile and CMake both understand the options; minimal builds genuinely avoid
+  OpenSSL headers and link libraries.
+- `docs/BUILDING.md` documents Windows/Linux requirements, feature combinations,
+  build-time versus runtime dependencies, tests, and release packages. README,
+  Quick Start, ACSL, and ANSL build sections were synchronized.
+- CI adds Windows and Linux minimal jobs that assert OpenSSL headers are absent,
+  build with both options off, verify no OpenSSL runtime imports/dependencies,
+  run the focused contract suite, and run minimal CMake/CTest. Existing full and
+  sanitizer jobs remain in place.
+- `tests/test_minimal_build.py` covers core execution, Records, IP/CIDR, DNS
+  literal resolution, loopback TCP, and both unavailable-module diagnostics.
+
+### Local verification (Windows only)
+
+| Check | Observed result |
+| --- | --- |
+| Full Make build | Passed with OpenSSL 3.6.2 headers/libraries |
+| Full pytest against the Make binary | **1114 passed, 11 skipped** |
+| Full CMake Release build and CTest | **1/1 CTest entry passed** (inner full suite) |
+| Minimal Make build (both options `0`) | Passed; no OpenSSL link flags |
+| Minimal Make contract suite | **5 passed** |
+| Minimal CMake Release build and CTest | **1/1 CTest entry passed** |
+| Minimal PE imports | No `libssl`, `libcrypto`, MSYS, or Cygwin runtime imports |
+| ACSL-only and TLS-only CMake builds | Both configured and built |
+| Unavailable diagnostics | `summon acsl` and `ansl.tls_*` produce the expected messages |
+
+Linux, macOS, sanitizer, and packaging runs were not executed locally because
+this host has no Linux toolchain or WSL distribution and the local compiler
+produces i686 PE binaries. The configured CI jobs, not this local table, are the
+evidence for those environments.
+
+## Historical state — 0.2.0 Records and presentation pass (2026-12-03)
 
 All work is **uncommitted** on local branch `release/v0.2.0`; no commit, push,
 merge, tag, or release was performed in this pass. The `v0.1.0` tag and release

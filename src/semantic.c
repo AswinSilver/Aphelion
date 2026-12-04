@@ -499,6 +499,23 @@ static TypeKind check_native_call(SemanticContext *context, Scope *scope,
                             target->as.name.name);
         return TYPE_ERROR;
     }
+    if (!aphelion_native_module_available(module_flag)) {
+        semantic_error_span(context, target->span,
+                            "native module '%s' is unavailable in this build; "
+                            "rebuild with APHELION_ENABLE_ACSL=ON",
+                            target->as.name.name);
+        return TYPE_ERROR;
+    }
+#if !APHELION_ENABLE_ANSL_TLS
+    if (module_flag == APHELION_NATIVE_MODULE_ANSL &&
+        callee->as.member.name != NULL &&
+        strncmp(callee->as.member.name, "tls_", 4u) == 0) {
+        semantic_error_span(context, callee->span,
+                            "ANSL TLS functions are unavailable in this build; "
+                            "rebuild with APHELION_ENABLE_ANSL_TLS=ON");
+        return TYPE_ERROR;
+    }
+#endif
     if ((context->native_modules & module_flag) == 0u) {
         semantic_error_span(context, target->span,
                             "native module '%s' is not imported; add 'summon %s'",

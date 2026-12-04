@@ -866,6 +866,11 @@ static const AphelionNativeFunction acsl_functions[] = {
      invoke_validate_key}
 };
 
+_Static_assert(sizeof(acsl_functions) / sizeof(acsl_functions[0]) ==
+                   APHELION_ACSL_FUNCTION_COUNT,
+               "APHELION_ACSL_FUNCTION_COUNT must match the ACSL registry; "
+               "native indices are part of the .apb contract");
+
 const AphelionNativeFunction *aphelion_acsl_function_table(unsigned *count) {
     if (count != NULL) {
         *count = (unsigned)(sizeof(acsl_functions) / sizeof(acsl_functions[0]));

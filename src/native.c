@@ -24,7 +24,13 @@ static bool native_error(char *error, size_t error_size, const char *format,
 unsigned aphelion_native_function_count(void) {
     unsigned acsl_count = 0u;
     unsigned ansl_count = 0u;
+#if APHELION_ENABLE_ACSL
     (void)aphelion_acsl_function_table(&acsl_count);
+#else
+    /* Reserve ACSL's index range even when the module is absent so ANSL
+     * indices and precompiled .apb files keep their meaning. */
+    acsl_count = APHELION_ACSL_FUNCTION_COUNT;
+#endif
     (void)aphelion_ansl_function_table(&ansl_count);
     return acsl_count + ansl_count;
 }
@@ -32,11 +38,15 @@ unsigned aphelion_native_function_count(void) {
 const AphelionNativeFunction *aphelion_native_function_at(unsigned index) {
     unsigned acsl_count = 0u;
     unsigned ansl_count = 0u;
-    const AphelionNativeFunction *acsl =
-        aphelion_acsl_function_table(&acsl_count);
+    const AphelionNativeFunction *acsl = NULL;
     const AphelionNativeFunction *ansl =
         aphelion_ansl_function_table(&ansl_count);
-    if (index < acsl_count) return &acsl[index];
+#if APHELION_ENABLE_ACSL
+    acsl = aphelion_acsl_function_table(&acsl_count);
+#else
+    acsl_count = APHELION_ACSL_FUNCTION_COUNT;
+#endif
+    if (index < acsl_count) return acsl != NULL ? &acsl[index] : NULL;
     index -= acsl_count;
     if (index < ansl_count) return &ansl[index];
     return NULL;
@@ -98,6 +108,13 @@ bool aphelion_native_call(unsigned index, const AphelionValue *arguments,
     *result = aphelion_value_hollow();
     function = aphelion_native_function_at(index);
     if (function == NULL) {
+        if (index < APHELION_ACSL_FUNCTION_COUNT &&
+            !aphelion_native_module_available(APHELION_NATIVE_MODULE_ACSL)) {
+            return native_error(
+                error, error_size,
+                "native module 'acsl' is unavailable in this build "
+                "(compiled without ACSL support)");
+        }
         return native_error(error, error_size,
                             "native function index is invalid");
     }

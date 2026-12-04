@@ -8,14 +8,19 @@ inside the language; Python is needed only for development tests and fuzzing.
 **Windows 11:** install a MinGW-w64 GCC toolchain (for example MSYS2 UCRT64),
 put its `bin` directory on PATH, and open its terminal in this project. For
 Make/CMake use their MinGW-compatible versions. MSVC and macOS builds are not
-validated by the current release checks. Install OpenSSL development files from
-the same MSYS2 prefix (`mingw-w64-ucrt-x86_64-openssl`); the ACSL and ANSL
-native modules link `libssl` and `libcrypto`.
+validated by the current release checks. The default build installs OpenSSL
+development files from the same MSYS2 prefix
+(`mingw-w64-ucrt-x86_64-openssl`); the optional ACSL and ANSL TLS modules link
+`libssl` and `libcrypto`. ANSL IP/CIDR/DNS/TCP/HTTP work without OpenSSL, and the
+core compiler/VM needs no OpenSSL at all.
 
-**Debian/Ubuntu:** install `gcc`, `libc6-dev`, `libssl-dev` (OpenSSL 3.0 or newer), `make`,
-and optionally `cmake`. Use Python 3.10+ with pytest for development checks (a
-virtual environment is recommended). Argon2 is vendored in `third_party/argon2`,
-so no Argon2 package is required.
+**Debian/Ubuntu:** for the default build install `gcc`, `libc6-dev`, `libssl-dev`
+(OpenSSL 3.0 or newer), `make`, and optionally `cmake`. Use Python 3.10+ with
+pytest for development checks (a virtual environment is recommended). Argon2 is
+vendored in `third_party/argon2`, so no Argon2 package is required. For a build
+with no OpenSSL dependency, skip `libssl-dev` and pass
+`APHELION_ENABLE_ACSL=0 APHELION_ENABLE_ANSL_TLS=0` to Make (or the matching
+`-D...=OFF` CMake options). See `BUILDING.md` for the full matrix.
 Exact native Windows/Linux package and CI commands are in `RELEASE_GATE.md`.
 
 ```sh
@@ -52,6 +57,12 @@ make clean
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON
 cmake --build build --config Release --parallel
 ctest --test-dir build -C Release --output-on-failure --no-tests=error
+
+# No OpenSSL headers, libraries, or runtime DLLs:
+make APHELION_ENABLE_ACSL=0 APHELION_ENABLE_ANSL_TLS=0 build
+cmake -S . -B build-minimal \
+  -DAPHELION_ENABLE_ACSL=OFF -DAPHELION_ENABLE_ANSL_TLS=OFF
+cmake --build build-minimal --parallel
 ```
 
 Make chooses `.exe` when `OS=Windows_NT`; `CC`, `TARGET`, `PYTHON`, and compiler

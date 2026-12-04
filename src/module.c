@@ -363,6 +363,14 @@ static AstProgram *parse_module(ModuleLoader *loader, size_t index,
     return program;
 }
 
+static const char *module_unavailable_message(unsigned native_flag) {
+    if (native_flag == APHELION_NATIVE_MODULE_ACSL) {
+        return "native module 'acsl' is unavailable in this build; "
+               "rebuild with APHELION_ENABLE_ACSL=ON";
+    }
+    return "requested native module is unavailable in this build";
+}
+
 static bool resolve_module(ModuleLoader *loader, size_t index, unsigned depth);
 
 static bool resolve_import(ModuleLoader *loader, const AstStmt *statement,
@@ -378,6 +386,10 @@ static bool resolve_import(ModuleLoader *loader, const AstStmt *statement,
     unsigned native_flag = aphelion_native_module_flag_n(
         statement->as.summon.path, length);
     if (native_flag != 0u) {
+        if (!aphelion_native_module_available(native_flag)) {
+            module_error(loader, location, module_unavailable_message(native_flag));
+            return false;
+        }
         loader->result->native_modules |= native_flag;
         return true;
     }
@@ -495,6 +507,16 @@ AstProgram *aphelion_module_parse(const char *filename, const char *source,
                 result->items[i].as.statement->as.summon.path_length);
             has_import = true;
             if (native_flag != 0u) {
+                if (!aphelion_native_module_available(native_flag)) {
+                    result->had_parse_error = true;
+                    if (diagnostics != NULL) {
+                        (void)diagnostics_addf(
+                            diagnostics,
+                            result->items[i].as.statement->span.start, "%s",
+                            module_unavailable_message(native_flag));
+                    }
+                    continue;
+                }
                 result->native_modules |= native_flag;
             } else {
                 has_file_import = true;

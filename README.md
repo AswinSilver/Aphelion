@@ -1,5 +1,7 @@
 # Aphelion
 
+[![CI](https://github.com/AswinSilver/Aphelion/actions/workflows/ci.yml/badge.svg)](https://github.com/AswinSilver/Aphelion/actions/workflows/ci.yml)
+
 Aphelion is a small, statically typed programming language implemented from
 scratch in C11. Source files use the `.agne` extension and are compiled to a
 custom stack-based bytecode before executing in the Aphelion virtual machine.
@@ -9,6 +11,20 @@ The project is a real compiler pipeline, not a wrapper around another language:
 ```text
 .agne source -> lexer -> AST parser -> semantic checker -> bytecode compiler
              -> .apb bytecode -> stack VM
+```
+
+A first program:
+
+```agne
+orbit greet(name: text) -> text {
+    yield "Hello, " + name
+}
+
+reveal(greet("Aphelion"))
+```
+
+```text
+Hello, Aphelion
 ```
 
 ![Aphelion CLI demo: version, a Records program, compile/disasm, and the REPL](assets/aphelion-demo.gif)
@@ -72,14 +88,19 @@ The design goals are:
 
 **Native modules**
 
-- `summon acsl` — a typed native binding over OpenSSL `libcrypto` (plus
-  vendored Argon2) for hashing, HMAC, AES-256-GCM, ChaCha20-Poly1305, CSPRNG,
-  Argon2id, and PBKDF2. See [`docs/ACSL.md`](docs/ACSL.md).
+- `summon acsl` — an optional typed native binding over OpenSSL `libcrypto`
+  (plus vendored Argon2) for hashing, HMAC, AES-256-GCM, ChaCha20-Poly1305,
+  CSPRNG, Argon2id, and PBKDF2. See [`docs/ACSL.md`](docs/ACSL.md). Enabled by
+  default; disable it with `APHELION_ENABLE_ACSL=OFF` (CMake) or
+  `APHELION_ENABLE_ACSL=0` (Make).
 - `summon ansl` — IP/CIDR utilities, DNS lookups, bounded TCP checks, TLS
   inspection, and HTTP security-header inspection, built on the platform
-  resolver and OpenSSL `libssl`. See [`docs/ANSL.md`](docs/ANSL.md).
+  resolver and OpenSSL `libssl`. See [`docs/ANSL.md`](docs/ANSL.md). IP, CIDR,
+  DNS, TCP, and plain HTTP work without OpenSSL; TLS is the separate
+  `APHELION_ENABLE_ANSL_TLS` option (enabled by default).
 
-Both native modules are compiled-in; no code or library is loaded at runtime.
+Native modules are compiled in when enabled; no code or library is loaded at
+runtime.
 
 ## Platforms
 
@@ -90,20 +111,30 @@ Both native modules are compiled-in; no code or library is loaded at runtime.
 | Windows i686 | Builds locally for development; not a release target. |
 | macOS / other | Not supported. |
 
-The release binaries link OpenSSL dynamically. Windows packages ship the
-matching `libssl-<major>-x64.dll` and `libcrypto-<major>-x64.dll`; Linux uses the
-distribution's `libssl.so.3` and `libcrypto.so.3`. See
-[`docs/RELEASE.md`](docs/RELEASE.md) and [`docs/QUICKSTART.md`](docs/QUICKSTART.md).
+Full release binaries link OpenSSL dynamically for ACSL and ANSL TLS. Windows
+packages ship the matching `libssl-<major>-x64.dll` and
+`libcrypto-<major>-x64.dll`; Linux uses the distribution's `libssl.so.3` and
+`libcrypto.so.3`. Minimal builds with `APHELION_ENABLE_ACSL=OFF` and
+`APHELION_ENABLE_ANSL_TLS=OFF` require no OpenSSL headers, libraries, or runtime
+DLLs. See [`docs/BUILDING.md`](docs/BUILDING.md),
+[`docs/RELEASE.md`](docs/RELEASE.md), and [`docs/QUICKSTART.md`](docs/QUICKSTART.md).
 
 ## Installation
 
-Build from source with a C11 compiler and OpenSSL 3.0+ development files:
+Build from source with a C11 compiler. The default build includes ACSL and ANSL
+TLS and therefore needs OpenSSL 3.0+ development files:
 
 ```sh
 git clone https://github.com/AswinSilver/Aphelion.git
 cd Aphelion
 make CFLAGS=-O2 build
 make test
+```
+
+For a build with no OpenSSL dependency at all, disable both optional features:
+
+```sh
+make APHELION_ENABLE_ACSL=0 APHELION_ENABLE_ANSL_TLS=0 build
 ```
 
 On Windows with MinGW, use `mingw32-make`, and set `OPENSSL_CFLAGS` /
@@ -119,7 +150,11 @@ A direct compiler invocation also works; see `docs/QUICKSTART.md`. CMake is
 supported for both platforms. Packaged releases are produced by the workflow in
 `docs/RELEASE.md`; no prebuilt binary is claimed here.
 
-## A first program
+## Records
+
+Records are named, typed field sets with nested construction, field access,
+nested assignment, structural equality, and copy-on-write semantics. This
+example also shows a function returning a record:
 
 ```agne
 record Point {
@@ -262,9 +297,12 @@ networking implementations.
   conversion, bounded allocation, error translation, and cleanup. The
   cryptographic algorithms come from OpenSSL `libcrypto` and the vendored
   upstream Argon2 source. `libssl` belongs to ANSL/TLS, not ACSL's operations.
+  ACSL is optional at build time (`APHELION_ENABLE_ACSL`); when it is absent,
+  imports fail with a clear "unavailable in this build" diagnostic.
 - **ANSL** owns host/port/CIDR/path validation, bounded timeouts, HTTP parsing,
   report formatting, and error translation. DNS and TLS come from the platform
-  resolver and OpenSSL `libssl`.
+  resolver and OpenSSL `libssl`. IP/CIDR/DNS/TCP/HTTP do not need OpenSSL; only
+  the `tls_*` functions require `APHELION_ENABLE_ANSL_TLS`.
 
 Passing the ACSL/ANSL tests is **not** an independent security audit, formal
 verification, or proof that a deployment is secure. See
@@ -273,27 +311,40 @@ scope, limits, and security notes.
 
 ## Building from source
 
-Requirements: a C11 compiler, Python 3.10+ and pytest for the test suite, and
-OpenSSL 3.0+ development files. Argon2 is vendored under `third_party/argon2`.
+Requirements: a C11 compiler; Python 3.10+ and pytest for the test suite; and,
+only for the optional native modules, OpenSSL 3.0+ development files. Argon2 is
+vendored under `third_party/argon2`.
 
 ```sh
-make build
+make build          # ACSL and ANSL TLS enabled (requires OpenSSL)
 make test
-make sanitize      # requires ASan/UBSan runtime support
+make sanitize       # requires ASan/UBSan runtime support
 make clean
 ```
 
-CMake:
+Minimal build without OpenSSL headers or libraries:
+
+```sh
+make APHELION_ENABLE_ACSL=0 APHELION_ENABLE_ANSL_TLS=0 build
+```
+
+CMake equivalents:
 
 ```sh
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON
 cmake --build build --config Release --parallel
 ctest --test-dir build -C Release --output-on-failure --no-tests=error
+
+cmake -S . -B build-minimal \
+  -DAPHELION_ENABLE_ACSL=OFF -DAPHELION_ENABLE_ANSL_TLS=OFF
+cmake --build build-minimal
 ```
 
 `OPENSSL_CFLAGS`/`OPENSSL_LIBS` (Make) and `OpenSSL_ROOT_DIR` (CMake) override
 OpenSSL discovery. Native Windows builds also link `-lws2_32 -lshell32`; Linux
-links `-lm -pthread`.
+links `-lm -pthread`. See [`docs/BUILDING.md`](docs/BUILDING.md) for Windows and
+Linux requirements, both feature configurations, runtime dependencies, and
+release packaging.
 
 ## Testing
 
@@ -307,6 +358,19 @@ public CLI, lexer/parser/semantic/bytecode pipeline, runtime behavior, records,
 modules, ACSL, ANSL, malformed bytecode, injected allocation failures, and
 bounded fuzzing. ANSL network tests use loopback servers and committed TLS
 fixtures, so they do not require internet access.
+
+For a build with either optional feature disabled, run the focused contract
+tests against that exact binary:
+
+```sh
+APHELION_TEST_EXECUTABLE=./aphelion \
+APHELION_TEST_ACSL=0 APHELION_TEST_ANSL_TLS=0 \
+  python -m pytest -q tests/test_minimal_build.py
+```
+
+Those tests cover core/Records execution, IP/CIDR/DNS/TCP, and the explicit
+unavailable-module diagnostics. The default configuration still runs the full
+suite, including ACSL and ANSL TLS behavior.
 
 ```sh
 python tools/fuzz_harness.py source --executable ./aphelion --cases 500 --seed 2026
@@ -327,6 +391,8 @@ Linux and sanitizer gates run in CI; local environment gaps are documented in
 - [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md): module boundaries and
   ownership.
 - [`docs/CLI.md`](docs/CLI.md): command behavior and exit statuses.
+- [`docs/BUILDING.md`](docs/BUILDING.md): Windows/Linux builds, optional ACSL
+  and ANSL TLS, OpenSSL discovery, runtime dependencies, and release packages.
 - [`docs/QUICKSTART.md`](docs/QUICKSTART.md): install, build, run, troubleshoot.
 - [`docs/RELIABILITY.md`](docs/RELIABILITY.md): semantics, limits, safety scope.
 - [`docs/RELEASE.md`](docs/RELEASE.md) and
