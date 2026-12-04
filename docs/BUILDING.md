@@ -10,7 +10,7 @@ OpenSSL.
 | Platform | Toolchain | Status |
 | --- | --- | --- |
 | Windows x64 | MSYS2 UCRT64, GCC, MinGW Make or CMake | Release target |
-| Linux x64 | GCC or Clang, GNU Make or CMake | Release target (glibc 2.35+) |
+| Linux x64 | GCC (CI-tested), GNU Make or CMake | Release target (glibc 2.35+) |
 | Windows i686 | MinGW | Development builds only |
 | macOS / other | C11 compiler | Not a supported release target |
 
@@ -18,7 +18,8 @@ OpenSSL.
 
 Core build:
 
-- A C11 compiler with warnings-as-errors support (`gcc`, `clang`, or MSVC).
+- A C11 compiler. The current workflows build with GCC; Clang and MSVC are not
+  covered by them and are not claimed as validated toolchains.
 - Python 3.10+ with pytest only when `BUILD_TESTING=ON` or `make test` is used.
 - On Linux, `pthread` and `libm` come from the system toolchain.
 - On Windows, the native Win32 socket and shell libraries (`ws2_32`,
