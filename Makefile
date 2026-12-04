@@ -60,12 +60,40 @@ ifeq ($(OS),Windows_NT)
 EXEEXT ?= .exe
 LDLIBS ?=
 LDLIBS += -lshell32 -lws2_32
+# GNU make defaults RM to `rm -f`.  Native Windows toolchains often ship no
+# rm.exe, so fall back to cmd.exe's built-in delete.  A user-supplied RM is
+# always honored.
+ifeq ($(origin RM),default)
+ifeq ($(strip $(shell rm --version 2>NUL)),)
+RM := cmd /C del /Q /F
+APHELION_RM_NEEDS_BACKSLASHES := 1
+endif
+endif
 else
 EXEEXT ?=
 LDLIBS ?=
 LDLIBS += -lm -pthread
 endif
 LDLIBS += $(APHELION_OPENSSL_LIBS)
+
+# GNU make does not treat command-line variable changes as out-of-date
+# prerequisites, so objects built for one feature/compiler flag combination
+# could silently be reused for another.  Compare the effective flags with a
+# recorded stamp: a mismatch adds a phony prerequisite that forces every object
+# and the binary to be rebuilt.  The stamp is rewritten only after a successful
+# link, so a failed build is retried with the same flags.  This content check
+# also avoids relying on file timestamps, which MinGW make compares at
+# one-second resolution.  GNU make >= 4.0 provides $(file).
+APHELION_BUILD_FLAGS := $(CC)|$(CPPFLAGS)|$(CFLAGS)|$(LDFLAGS)|$(LDLIBS)
+APHELION_BUILD_STAMP := .aphelion-build-flags
+APHELION_BUILD_STALE :=
+APHELION_BUILD_DEP :=
+ifneq ($(file <$(APHELION_BUILD_STAMP)),$(APHELION_BUILD_FLAGS))
+APHELION_BUILD_STALE := 1
+APHELION_BUILD_DEP := $(APHELION_BUILD_STAMP).stale
+.PHONY: $(APHELION_BUILD_DEP)
+$(APHELION_BUILD_DEP):
+endif
 
 APHELION_BASE_SOURCES := $(filter-out src/acsl%.c src/ansl_tls.c src/ansl_tls_stub.c,$(wildcard src/*.c))
 APHELION_ACSL_SOURCES := $(filter src/acsl%.c,$(wildcard src/*.c))
@@ -85,6 +113,16 @@ DEPENDENCIES := $(OBJECTS:.o=.d)
 BINARY := $(TARGET)$(EXEEXT)
 SANITIZE_FLAGS := -fsanitize=address,undefined -fno-omit-frame-pointer -g
 SANITIZE_TARGET := $(TARGET)-sanitize$(EXEEXT)
+CLEAN_FILES := $(sort $(wildcard src/*.o) $(wildcard src/*.d) \
+	$(wildcard $(BINARY)) $(wildcard $(TARGET)) \
+	$(wildcard $(TARGET).exe) $(wildcard $(SANITIZE_TARGET)) \
+	$(wildcard $(TARGET)-sanitize) $(wildcard $(TARGET)-sanitize.exe) \
+	$(wildcard $(APHELION_BUILD_STAMP)))
+ifdef APHELION_RM_NEEDS_BACKSLASHES
+CLEAN_PATHS := $(foreach file,$(CLEAN_FILES),"$(subst /,\,$(file))")
+else
+CLEAN_PATHS := $(foreach file,$(CLEAN_FILES),'$(file)')
+endif
 empty :=
 space := $(empty) $(empty)
 escape_spaces = $(subst $(space),\$(space),$(1))
@@ -95,10 +133,11 @@ all: build
 
 build: $(call escape_spaces,$(BINARY))
 
-$(call escape_spaces,$(BINARY)): $(OBJECTS)
-	"$(CC_COMMAND)" $(LDFLAGS) -o "$@" $^ $(LDLIBS)
+$(call escape_spaces,$(BINARY)): $(OBJECTS) $(APHELION_BUILD_DEP)
+	"$(CC_COMMAND)" $(LDFLAGS) -o "$@" $(OBJECTS) $(LDLIBS)
+	@$(if $(APHELION_BUILD_STALE),$(file >$(APHELION_BUILD_STAMP),$(APHELION_BUILD_FLAGS)))
 
-src/%.o: src/%.c
+src/%.o: src/%.c $(APHELION_BUILD_DEP)
 	"$(CC_COMMAND)" $(CPPFLAGS) $(CFLAGS) -MMD -MP -c -o "$@" "$<"
 
 test: build
@@ -115,6 +154,8 @@ $(call escape_spaces,$(SANITIZE_TARGET)): $(SOURCES)
 	"$(CC_COMMAND)" $(CPPFLAGS) $(CFLAGS) $(SANITIZE_FLAGS) $(LDFLAGS) -o "$@" $^ $(LDLIBS)
 
 clean:
-	$(RM) $(wildcard src/*.o) $(wildcard src/*.d) "$(TARGET)" "$(TARGET).exe" "$(SANITIZE_TARGET)" "$(TARGET)-sanitize" "$(TARGET)-sanitize.exe"
+ifneq ($(strip $(CLEAN_FILES)),)
+	$(RM) $(CLEAN_PATHS)
+endif
 
 -include $(DEPENDENCIES)
