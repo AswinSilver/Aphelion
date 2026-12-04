@@ -9,8 +9,8 @@ inside the language; Python is needed only for development tests and fuzzing.
 put its `bin` directory on PATH, and open its terminal in this project. For
 Make/CMake use their MinGW-compatible versions. MSVC and macOS builds are not
 validated by the current release checks. Install OpenSSL development files from
-the same MSYS2 prefix (`mingw-w64-ucrt-x86_64-openssl`); the ACSL cryptography
-module links `libcrypto`.
+the same MSYS2 prefix (`mingw-w64-ucrt-x86_64-openssl`); the ACSL and ANSL
+native modules link `libssl` and `libcrypto`.
 
 **Debian/Ubuntu:** install `gcc`, `libc6-dev`, `libssl-dev` (OpenSSL 3.0 or newer), `make`,
 and optionally `cmake`. Use Python 3.10+ with pytest for development checks (a
@@ -28,14 +28,15 @@ From the project root, the original direct workflow still works:
 
 ```sh
 gcc -std=c11 -Wall -Wextra -Wpedantic -Werror \
-    -Iinclude -Ithird_party/argon2/include src/*.c -lcrypto -o aphelion.exe
+    -Iinclude -Ithird_party/argon2/include src/*.c \
+    -lssl -lcrypto -lm -pthread -o aphelion
 ```
 
 In PowerShell, which does not expand wildcards for every native compiler,
 expand the source list explicitly, or use the Make/CMake alternatives below:
 
 ```powershell
-gcc -std=c11 -Wall -Wextra -Wpedantic -Werror -Iinclude -Ithird_party/argon2/include (Get-ChildItem src/*.c).FullName -lcrypto -o aphelion.exe
+gcc -std=c11 -Wall -Wextra -Wpedantic -Werror -Iinclude -Ithird_party/argon2/include (Get-ChildItem src/*.c).FullName -lssl -lcrypto -lws2_32 -lshell32 -o aphelion.exe
 ```
 
 On Linux, naming the output `aphelion` instead of `aphelion.exe` is conventional.
@@ -103,10 +104,10 @@ not a partial conversion. See `LANGUAGE_SPEC.md` for exact conversion rules.
 run `.apb` files directly (the C VM API and round-trip tests do).
 
 Errors are written to stderr as `file:line:column: message`. Exit status 0 is
-success, 1 is a program/file/runtime failure, and 2 is invalid CLI usage or a
-deferred command. Primitive lists, traversal, file modules, and a one-line REPL
-are implemented; nested/mutable collections and persistent/multiline REPL state
-remain deferred.
+success, 1 is a program/file/runtime failure, and 2 is invalid CLI usage.
+Primitive lists, traversal, source modules, Records, and a one-line REPL are
+implemented; nested/mutable collections, record inheritance/methods, lists of
+records, and persistent/multiline REPL state remain deferred.
 
 ## Try the new language features
 
@@ -116,6 +117,9 @@ printf 'Ada\n7\n2.5\n' | ./aphelion.exe run examples/builtins_practical.agne
 ./aphelion.exe run examples/collections.agne
 ./aphelion.exe run examples/traverse.agne
 ./aphelion.exe run examples/modules.agne
+./aphelion.exe run examples/records.agne
+./aphelion.exe run examples/acsl_demo.agne
+./aphelion.exe run examples/ansl_demo.agne
 ./aphelion.exe repl
 ```
 

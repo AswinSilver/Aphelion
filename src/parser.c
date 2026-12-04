@@ -24,6 +24,8 @@ typedef struct Parser {
     Diagnostics *diagnostics;
     Token current;
     Token previous;
+    Token lookahead;
+    bool has_lookahead;
     bool had_error;
     bool fatal;
     unsigned recursion_depth;
@@ -258,10 +260,32 @@ static bool at(Parser *parser, TokenKind kind) {
     return parser->current.kind == kind;
 }
 
+/* Records use contextual keywords so existing programs that use `record` or
+ * `assemble` as ordinary identifiers keep parsing. */
+static bool at_word(const Parser *parser, const char *word) {
+    size_t length = strlen(word);
+    return parser->current.kind == TOKEN_IDENTIFIER &&
+           parser->current.lexeme_length == length &&
+           memcmp(parser->current.lexeme, word, length) == 0;
+}
+
+static const Token *peek_token(Parser *parser) {
+    if (!parser->has_lookahead) {
+        parser->lookahead = lexer_next(&parser->lexer);
+        parser->has_lookahead = true;
+    }
+    return &parser->lookahead;
+}
+
 static void advance_token(Parser *parser) {
     if (parser->fatal) { parser->current.kind = TOKEN_EOF; return; }
     parser->previous = parser->current;
-    parser->current = lexer_next(&parser->lexer);
+    if (parser->has_lookahead) {
+        parser->current = parser->lookahead;
+        parser->has_lookahead = false;
+    } else {
+        parser->current = lexer_next(&parser->lexer);
+    }
 }
 
 static bool match(Parser *parser, TokenKind kind) {
@@ -329,6 +353,7 @@ static AstType parse_type(Parser *parser) {
     Token token = parser->current;
     type.kind = TYPE_UNKNOWN;
     type.name = NULL;
+    type.record = NULL;
     type.explicitly_typed = false;
     if (token.kind == TOKEN_LEFT_BRACKET) {
         /* Only scalar element annotations are supported; do not recurse on
@@ -345,12 +370,24 @@ static AstType parse_type(Parser *parser) {
         type.kind = type_kind_list_of(type.kind);
         free(type.name);
         type.name = NULL;
+        type.record = NULL;
         consume_expression_newlines(parser);
         (void)expect(parser, TOKEN_RIGHT_BRACKET, "']' after list element type");
         return type;
     }
+    if (token.kind == TOKEN_IDENTIFIER) {
+        /* A named record type; the semantic pass resolves the spelling. */
+        type.kind = TYPE_RECORD;
+        type.explicitly_typed = true;
+        type.name = copy_token_text(&token);
+        if (type.name == NULL) {
+            parser_report(parser, token.location, "out of memory copying type name");
+        }
+        advance_token(parser);
+        return type;
+    }
     if (!is_type_token(token.kind)) {
-        parser_report_current(parser, "expected a primitive type, found %s",
+        parser_report_current(parser, "expected a type, found %s",
                               token_kind_name(token.kind));
         return type;
     }
@@ -460,6 +497,85 @@ static bool statement_has_brace_boundary(const AstStmt *statement) {
            statement->kind == AST_STMT_TRAVERSE;
 }
 
+static AstExpr *parse_assemble(Parser *parser, SourceSpan start) {
+    AstExpr *expression;
+    Token type_token;
+    advance_token(parser); /* contextual keyword `assemble` */
+    if (!at(parser, TOKEN_IDENTIFIER)) {
+        parser_report_current(parser, "expected a record type name after assemble");
+        return NULL;
+    }
+    type_token = parser->current;
+    expression = ast_expr_new(AST_EXPR_ASSEMBLE, start);
+    if (expression == NULL) {
+        parser_report(parser, type_token.location,
+                      "out of memory while creating record construction");
+        return NULL;
+    }
+    expression->as.assemble.record_name = copy_token_text(&type_token);
+    if (expression->as.assemble.record_name == NULL) {
+        parser_report(parser, type_token.location,
+                      "out of memory copying record type name");
+        ast_expr_free(expression);
+        return NULL;
+    }
+    advance_token(parser);
+    if (!expect(parser, TOKEN_LEFT_BRACE, "'{' after record type")) {
+        return expression;
+    }
+    consume_expression_newlines(parser);
+    while (!at(parser, TOKEN_RIGHT_BRACE) && !at(parser, TOKEN_EOF)) {
+        Token name_token;
+        AstExpr *value;
+        char *field_name;
+        if (!at(parser, TOKEN_IDENTIFIER)) {
+            parser_report_current(parser, "expected a record field name");
+            break;
+        }
+        name_token = parser->current;
+        field_name = copy_token_text(&name_token);
+        if (field_name == NULL) {
+            parser_report(parser, name_token.location,
+                          "out of memory copying record field name");
+            break;
+        }
+        advance_token(parser);
+        if (!expect(parser, TOKEN_COLON, "':' after record field name")) {
+            free(field_name);
+            break;
+        }
+        consume_expression_newlines(parser);
+        value = parse_expression(parser);
+        if (value == NULL) {
+            free(field_name);
+            break;
+        }
+        if (!ast_assemble_add_field(expression, field_name, value)) {
+            parser_report(parser, name_token.location,
+                          "out of memory adding record field");
+            free(field_name);
+            ast_expr_free(value);
+            break;
+        }
+        consume_expression_newlines(parser);
+        if (match(parser, TOKEN_COMMA) || match(parser, TOKEN_SEMICOLON)) {
+            consume_expression_newlines(parser);
+        } else if (!at(parser, TOKEN_RIGHT_BRACE) && !at(parser, TOKEN_EOF) &&
+                   !at(parser, TOKEN_IDENTIFIER)) {
+            parser_report_current(parser,
+                                  "expected ',', a new line, or '}' after record field");
+            break;
+        }
+    }
+    if (at(parser, TOKEN_RIGHT_BRACE)) {
+        advance_token(parser);
+    } else {
+        parser_report_current(parser, "expected '}' to close record construction");
+    }
+    expression->span = span_join(start, token_span(parser, &parser->previous));
+    return check_tree_depth(parser, expression);
+}
+
 static AstExpr *new_literal(Parser *parser, AstLiteralKind kind,
                             SourceSpan span) {
     AstExpr *expression = ast_expr_new(AST_EXPR_LITERAL, span);
@@ -526,6 +642,11 @@ static AstExpr *parse_primary(Parser *parser) {
         advance_token(parser);
         return expression;
     case TOKEN_IDENTIFIER:
+        if (at_word(parser, "assemble") &&
+            peek_token(parser)->kind == TOKEN_IDENTIFIER) {
+            return parse_assemble(parser, span);
+        }
+        /* fall through */
     case TOKEN_KW_REVEAL:
     case TOKEN_KW_RECEIVE:
         expression = ast_expr_new(AST_EXPR_NAME, span);
@@ -630,6 +751,10 @@ static AstExpr *parse_postfix(Parser *parser) {
             if (member->as.member.name == NULL) {
                 parser_report(parser, start.start,
                               "out of memory copying member name");
+                /* free_expr() would free the target too; detach it first so the
+                 * caller keeps ownership of the partial expression it passed
+                 * in. */
+                member->as.member.target = NULL;
                 ast_expr_free(member);
                 return expression;
             }
@@ -927,6 +1052,7 @@ static AstStmt *parse_declaration(Parser *parser) {
     statement->as.var_decl.storage = storage;
     explicit_type.kind = TYPE_UNKNOWN;
     explicit_type.name = NULL;
+    explicit_type.record = NULL;
     explicit_type.explicitly_typed = false;
     if (is_type_token(parser->current.kind)) {
         /* Both `forge whole count = ...` and `forge count: whole = ...`
@@ -1214,6 +1340,7 @@ static AstFunction *parse_function(Parser *parser) {
             memset(&parameter, 0, sizeof(parameter));
             parameter.type.kind = TYPE_UNKNOWN;
             parameter.type.name = NULL;
+            parameter.type.record = NULL;
             parameter.type.explicitly_typed = false;
             if (is_type_token(parser->current.kind)) {
                 parameter.type = parse_type(parser);
@@ -1267,6 +1394,85 @@ static AstFunction *parse_function(Parser *parser) {
         function->span = span_join(start, function->body->span);
     }
     return function;
+}
+
+static AstRecord *parse_record(Parser *parser) {
+    Token start_token = parser->current;
+    SourceSpan start = token_span(parser, &start_token);
+    AstRecord *record;
+    Token name_token;
+    char *record_name;
+    advance_token(parser); /* contextual keyword `record` */
+    if (!at(parser, TOKEN_IDENTIFIER)) {
+        parser_report_current(parser, "expected a record name after record");
+        return NULL;
+    }
+    name_token = parser->current;
+    record_name = copy_token_text(&name_token);
+    record = record_name != NULL
+                 ? ast_record_new(span_join(start, token_span(parser, &name_token)),
+                                  record_name)
+                 : NULL;
+    free(record_name);
+    if (record == NULL) {
+        parser_report(parser, name_token.location,
+                      "out of memory while creating record");
+        return NULL;
+    }
+    advance_token(parser);
+    if (!expect(parser, TOKEN_LEFT_BRACE, "'{' after record name")) {
+        return record;
+    }
+    consume_separators(parser);
+    while (!at(parser, TOKEN_RIGHT_BRACE) && !at(parser, TOKEN_EOF)) {
+        AstRecordField field;
+        Token field_token;
+        memset(&field, 0, sizeof(field));
+        field.type.kind = TYPE_UNKNOWN;
+        field.type.name = NULL;
+        field.type.record = NULL;
+        field.type.explicitly_typed = false;
+        if (!at(parser, TOKEN_IDENTIFIER)) {
+            parser_report_current(parser, "expected a record field name");
+            break;
+        }
+        field_token = parser->current;
+        field.span = token_span(parser, &field_token);
+        field.name = copy_token_text(&field_token);
+        if (field.name == NULL) {
+            parser_report(parser, field_token.location,
+                          "out of memory copying record field name");
+            break;
+        }
+        advance_token(parser);
+        if (!expect(parser, TOKEN_COLON, "':' after record field name")) {
+            free(field.name);
+            break;
+        }
+        field.type = parse_type(parser);
+        if (!ast_record_add_field(record, field)) {
+            parser_report(parser, field_token.location,
+                          "out of memory adding record field");
+            free(field.name);
+            free(field.type.name);
+            break;
+        }
+        if (at(parser, TOKEN_SEMICOLON) || at(parser, TOKEN_COMMA) ||
+            at(parser, TOKEN_NEWLINE)) {
+            consume_separators(parser);
+        } else if (!at(parser, TOKEN_RIGHT_BRACE) && !at(parser, TOKEN_EOF)) {
+            parser_report_current(parser,
+                                  "expected ';' or a new line after record field");
+            break;
+        }
+    }
+    if (at(parser, TOKEN_RIGHT_BRACE)) {
+        record->span = span_join(start, token_span(parser, &parser->current));
+        advance_token(parser);
+    } else {
+        parser_report_current(parser, "expected '}' to close record");
+    }
+    return record;
 }
 
 static void merge_lexer_diagnostics(Parser *parser) {
@@ -1353,6 +1559,16 @@ AstProgram *parser_parse(const char *filename, const char *source,
             item.kind = AST_TOP_EXPRESSION;
             item.as.statement = statement;
             item.span = statement->span;
+        } else if (at_word(&parser, "record") &&
+                   peek_token(&parser)->kind == TOKEN_IDENTIFIER) {
+            preamble = false;
+            item.kind = AST_TOP_RECORD;
+            item.as.record = parse_record(&parser);
+            if (item.as.record == NULL) {
+                synchronize_top_level(&parser);
+                continue;
+            }
+            item.span = item.as.record->span;
         } else if (at(&parser, TOKEN_KW_ORBIT)) {
             preamble = false;
             item.kind = AST_TOP_FUNCTION;
@@ -1388,6 +1604,8 @@ AstProgram *parser_parse(const char *filename, const char *source,
             if (item.kind == AST_TOP_FUNCTION) {
                 /* The program cannot own this item after a failed append. */
                 ast_function_free(item.as.function);
+            } else if (item.kind == AST_TOP_RECORD) {
+                ast_record_free(item.as.record);
             } else {
                 ast_stmt_free(item.as.statement);
             }
@@ -1396,7 +1614,7 @@ AstProgram *parser_parse(const char *filename, const char *source,
         if (at(&parser, TOKEN_SEMICOLON) || at(&parser, TOKEN_NEWLINE)) {
             consume_separators(&parser);
         } else if (!at(&parser, TOKEN_EOF) &&
-                   !(item.kind == AST_TOP_FUNCTION)) {
+                   item.kind != AST_TOP_FUNCTION && item.kind != AST_TOP_RECORD) {
             parser_report_current(&parser,
                                   "expected ';' or a new line after top-level item");
             synchronize_top_level(&parser);

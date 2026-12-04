@@ -1,5 +1,76 @@
 # Aphelion development status
 
+## Current state — 0.2.0 Records and presentation pass (2026-12-03)
+
+All work is **uncommitted** on local branch `release/v0.2.0`; no commit, push,
+merge, tag, or release was performed in this pass. The `v0.1.0` tag and release
+were not modified.
+
+### Implemented in this pass
+
+- **Records**: contextual `record Name { field: type }` declarations and
+  `assemble Name { field: value }` construction; nested records; typed field
+  access; nested copy-on-write assignment for `shift` bindings; structural
+  equality; deterministic formatting; semantic diagnostics; `ASSEMBLE`,
+  `GET_FIELD`, and `SET_FIELD` bytecode with validation and disassembly.
+- Reference-counted record storage, including error-path cleanup, integrated
+  with the existing text/list value model. The bytecode version stays `1`; the
+  new opcodes were appended.
+- `run --instruction-limit N` for long-running programs; the default bound
+  remains 10,000,000.
+- `docs/MEMORY.md` with the actual ownership model, copy-on-write rules, audit
+  table, and explicit non-goals.
+- A reproducible `fib(35)` benchmark under `benchmarks/` and an honest results
+  table in the README and `benchmarks/README.md`.
+- A README rewrite with a captured CLI GIF, architecture diagram, features,
+  platforms, installation, language example, benchmarks, memory, ACSL/ANSL
+  positioning, testing, and contribution guidance.
+- Corrected ACSL/ANSL docs: native bindings over `libcrypto`/`libssl` and
+  vendored Argon2, with explicit "not an independent audit or proof" language.
+
+### Defect found and fixed
+
+The new Records allocation-failure scenario exposed a pre-existing parser bug:
+when copying a member name failed, `parse_postfix` freed the new `AST_EXPR_MEMBER`
+node, which owned the target expression, and then returned that freed target.
+The fix detaches the target before freeing the partial node. The allocation
+sweep now passes for every scenario and every injected failure point.
+
+### Local verification (Windows only)
+
+| Check | Observed result |
+| --- | --- |
+| Full Windows pytest suite | **1109 passed, 11 skipped** in 109.63 s |
+| Records tests (`tests/test_records.py`) | **27 passed** |
+| ANSL tests (`tests/test_ansl.py`) | **120 passed** |
+| Allocation-failure sweep (including Records) | Passed at every injected point |
+| Release smoke | **36 checks passed** |
+| `--version` | `aphelion 0.2.0` |
+| `examples/records.agne` check/run | Passed; copy-on-write output verified |
+| `examples/acsl_demo.agne`, `examples/ansl_demo.agne` | Both checked and ran |
+| Release identity check | `0.2.0` |
+
+Benchmark environment: Windows 10 / AMD64, GCC 16.1.0 (i686 MinGW) at `-O2`,
+CPython 3.11.9, Lua 5.4.6. Recursive `fib(35)`, 1 warm-up + 5 measured fresh
+processes: Aphelion median **9.866 s**, CPython **1.337 s**, Lua **0.565 s**.
+Aphelion is slower; the documentation states this plainly.
+
+### Not run in this pass
+
+- Linux suite, ASan/UBSan, and CMake/CTest: no local Linux toolchain, Clang,
+  CMake, or WSL distribution is available in this environment. Earlier Linux
+  results below are historical evidence, not a fresh run.
+- Windows x64 packaging: the local toolchain is i686, and the packaging script
+  correctly rejects a PE32/i386 artifact as not an x64 package. A real x64 CI or
+  release runner is required.
+- Clean-machine install: requires a real x64 package plus the OpenSSL runtime
+  DLLs.
+- The GIF was generated from actual local CLI output and checked frame by frame;
+  it is not a terminal recording of an interactive TTY, but no output in it is
+  invented.
+
+## Historical 0.1.0 and feature-gate records
+
 ## Stage 1 hosted packaging result — 2026-10-20
 
 GitHub Actions run [39384920685](https://github.com/AswinSilver/Aphelion/actions/runs/39384920685)

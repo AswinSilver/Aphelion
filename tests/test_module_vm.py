@@ -158,8 +158,9 @@ int main(int argc, char **argv) {
     objects = []
     for name in ("ast", "token", "lexer", "parser", "compiler", "file",
                  "value", "bytecode", "vm",
-                 "acsl", "acsl_argon2", "acsl_cipher", "acsl_hash", "acsl_key",
-                 "acsl_random"):
+                 "native", "acsl", "acsl_argon2", "acsl_cipher", "acsl_hash",
+                 "acsl_key", "acsl_random", "ansl", "ansl_dns", "ansl_http",
+                 "ansl_ip", "ansl_tcp", "ansl_tls", "ansl_util"):
         output = build / (name + ".o")
         result = subprocess.run([*flags, "-include", str(support / "fail_alloc.h"),
                                  "-c", str(ROOT / "src" / (name + ".c")), "-o", str(output)],

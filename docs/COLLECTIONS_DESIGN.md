@@ -11,7 +11,9 @@ collection stage. Actual Windows/Linux/sanitizer results are recorded in
   collection implementations.
 - Nonempty literals infer one exact element type. Mixed whole/decimal lists
   are rejected initially; write explicit decimal elements/conversions instead.
-  Nested lists, hollow/silent/function elements, records, and maps are deferred.
+  Nested lists, hollow/silent/function elements, lists of records, and maps are
+  deferred. Records themselves are a separate 0.2.0 feature; a record may
+  contain list fields, but a list may not contain records.
 - An empty binding requires an annotation: `forge xs: [text] = []`. Empty
   literals can be passed/returned/assigned where a typed list is expected;
   `length([])` is 0 and `kind([])` is `"list"`. Indexing an untyped empty

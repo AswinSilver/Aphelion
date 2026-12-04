@@ -2,8 +2,8 @@
 
 The original reliability stage hardened the compiler/VM before new language
 features. This contract continues across the subsequent builtins, immutable
-lists, traversal, modules, and bounded one-line REPL. The decisions preserve
-the intended static types and make implementation boundaries explicit:
+lists, traversal, modules, Records, and bounded one-line REPL. The decisions
+preserve the intended static types and make implementation boundaries explicit:
 
 - `whole` operations and whole/whole comparisons are exact signed 64-bit
   operations. Overflow traps; it never changes the result type or wraps.
@@ -39,6 +39,10 @@ the intended static types and make implementation boundaries explicit:
 - Immutable lists retain exact homogeneous primitive elements and cannot form
   cycles. Traversal snapshots its iterable once and clears loop-private slots
   on exit. List/index bytecode validates tags, operands, frame floors and bounds.
+- Records own reference-counted type/field names and field values. Field
+  assignment is copy-on-write, recursive record types and lists of records are
+  rejected, and record bytecode validates its type/field-name constants. Record
+  values cannot form reference cycles from Aphelion source.
 - Modules parse independently under a canonical entry-file root, with bounded
   graphs/source sizes, cycle checks and once-only initialization. SOURCE markers
   preserve per-frame filenames in standalone bytecode. Path checks do not claim
@@ -46,6 +50,14 @@ the intended static types and make implementation boundaries explicit:
 - REPL input is one independent program per physical line, capped at 64 KiB.
   Raw NUL/overlong lines drain without partial execution; every line's objects
   are released. Echo is a default-off compiler option, not source rewriting.
+- ANSL performs only caller-specified DNS lookups, TCP checks, and TLS/HTTP
+  inspections; it has no scanning, sweeping, or redirect-following mode. Network
+  operations are bounded by per-call timeouts (1-60000 ms), result counts, and
+  buffer limits. TLS chain/hostname verification is enabled by default and is
+  never silently disabled; certificate retrieval without validation is a
+  separate, explicitly documented function. Remote text is length-delimited and
+  escaped in reports so it cannot forge report fields, and allocation failures
+  in the networking paths surface as runtime errors.
 
 The deterministic harnesses check finite corpora, not exhaustive correctness.
 Sanitizers and fault injection supplement tests; none is a proof of memory

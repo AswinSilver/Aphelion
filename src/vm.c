@@ -256,6 +256,134 @@ cleanup:
     return ok;
 }
 
+static const AphelionText *vm_metadata_text(const AphelionVM *vm,
+                                            const AphelionInstruction *instruction,
+                                            int32_t index, const char *what) {
+    const AphelionValue *value;
+    if (index < 0 || (size_t)index >= vm->bytecode->constant_count) {
+        vm_set_error((AphelionVM *)vm, instruction,
+                     "%s constant index is invalid", what);
+        return NULL;
+    }
+    value = &vm->bytecode->constants[index];
+    if (value->type != APHELION_VALUE_TEXT || value->as.text == NULL ||
+        value->as.text->length == 0u ||
+        memchr(value->as.text->bytes, '\0', value->as.text->length) != NULL) {
+        vm_set_error((AphelionVM *)vm, instruction,
+                     "%s must be nonempty NUL-free text", what);
+        return NULL;
+    }
+    return value->as.text;
+}
+
+static bool vm_assemble(AphelionVM *vm, const AphelionInstruction *instruction) {
+    const AphelionText *type_name;
+    const char **names = NULL;
+    AphelionValue *values = NULL;
+    AphelionValue result;
+    size_t count = (size_t)instruction->operand2;
+    size_t start;
+    size_t i;
+    bool ok = false;
+
+    type_name = vm_metadata_text(vm, instruction, instruction->operand,
+                                 "record type");
+    if (type_name == NULL) return false;
+    if (count == 0u || count > vm_operand_count(vm) / 2u) {
+        vm_set_error(vm, instruction, "operand stack underflow in ASSEMBLE");
+        return false;
+    }
+    start = vm->stack_count - count * 2u;
+    names = (const char **)calloc(count, sizeof(*names));
+    values = (AphelionValue *)calloc(count, sizeof(*values));
+    if (names == NULL || values == NULL) {
+        vm_set_error(vm, instruction, "out of memory assembling record");
+        goto cleanup;
+    }
+    for (i = 0u; i < count; ++i) {
+        AphelionValue name = vm->stack[start + i * 2u];
+        AphelionValue value = vm->stack[start + i * 2u + 1u];
+        if (name.type != APHELION_VALUE_TEXT || name.as.text == NULL ||
+            name.as.text->length == 0u ||
+            memchr(name.as.text->bytes, '\0', name.as.text->length) != NULL) {
+            vm_set_error(vm, instruction,
+                         "record field name must be nonempty NUL-free text");
+            goto cleanup;
+        }
+        names[i] = name.as.text->bytes;
+        values[i] = value;
+    }
+    result = aphelion_value_record(type_name->bytes, names, values, count);
+    if (result.type != APHELION_VALUE_RECORD) {
+        vm_set_error(vm, instruction,
+                     "invalid or out-of-memory record construction");
+        goto cleanup;
+    }
+    while (vm->stack_count > start) {
+        aphelion_value_destroy(&vm->stack[--vm->stack_count]);
+    }
+    ok = vm_push_move(vm, &result, instruction);
+cleanup:
+    free(names);
+    free(values);
+    return ok;
+}
+
+static bool vm_get_field(AphelionVM *vm, const AphelionInstruction *instruction) {
+    const AphelionText *name;
+    AphelionValue record = aphelion_value_hollow();
+    AphelionValue result = aphelion_value_hollow();
+    bool ok = false;
+    name = vm_metadata_text(vm, instruction, instruction->operand,
+                            "record field name");
+    if (name == NULL) return false;
+    if (!vm_pop_move(vm, &record, instruction)) return false;
+    if (record.type != APHELION_VALUE_RECORD || record.as.record == NULL) {
+        vm_set_error(vm, instruction, "field access requires a record, got %s",
+                     aphelion_value_type_name(record.type));
+    } else if (!aphelion_value_record_get(record, name->bytes, &result)) {
+        vm_set_error(vm, instruction, "record has no field '%s'", name->bytes);
+    } else {
+        ok = vm_push_move(vm, &result, instruction);
+    }
+    aphelion_value_destroy(&record);
+    aphelion_value_destroy(&result);
+    return ok;
+}
+
+static bool vm_set_field(AphelionVM *vm, const AphelionInstruction *instruction) {
+    const AphelionText *name;
+    AphelionValue record = aphelion_value_hollow();
+    AphelionValue value = aphelion_value_hollow();
+    AphelionValue result = aphelion_value_hollow();
+    bool ok = false;
+    name = vm_metadata_text(vm, instruction, instruction->operand,
+                            "record field name");
+    if (name == NULL) return false;
+    if (!vm_pop_move(vm, &value, instruction) ||
+        !vm_pop_move(vm, &record, instruction)) {
+        aphelion_value_destroy(&value);
+        return false;
+    }
+    if (record.type != APHELION_VALUE_RECORD || record.as.record == NULL) {
+        vm_set_error(vm, instruction, "field assignment requires a record, got %s",
+                     aphelion_value_type_name(record.type));
+    } else {
+        result = aphelion_value_record_set(record, name->bytes, value);
+        if (result.type != APHELION_VALUE_RECORD) {
+            vm_set_error(vm, instruction,
+                         "record has no field '%s' or the value is invalid",
+                         name->bytes);
+        } else {
+            ok = vm_push_move(vm, &result, instruction);
+        }
+    }
+    aphelion_value_destroy(&record);
+    aphelion_value_destroy(&value);
+    aphelion_value_destroy(&result);
+    return ok;
+}
+
 static bool vm_append_input(char **buffer, size_t *length, size_t *capacity,
                             const char *chunk, size_t chunk_length) {
     size_t needed;
@@ -942,6 +1070,15 @@ bool aphelion_vm_run(AphelionVM *vm, const AphelionBytecode *bytecode) {
         case APHELION_OP_INDEX:
             (void)vm_index(vm, &instruction);
             break;
+        case APHELION_OP_ASSEMBLE:
+            (void)vm_assemble(vm, &instruction);
+            break;
+        case APHELION_OP_GET_FIELD:
+            (void)vm_get_field(vm, &instruction);
+            break;
+        case APHELION_OP_SET_FIELD:
+            (void)vm_set_field(vm, &instruction);
+            break;
         case APHELION_OP_POP:
             if (vm_pop_move(vm, &result, &instruction)) aphelion_value_destroy(&result);
             break;
@@ -1195,7 +1332,7 @@ bool aphelion_vm_run(AphelionVM *vm, const AphelionBytecode *bytecode) {
         case APHELION_OP_KIND:
             if (!vm_pop_move(vm, &left, &instruction)) break;
             if (left.type < APHELION_VALUE_HOLLOW ||
-                left.type > APHELION_VALUE_LIST ||
+                left.type > APHELION_VALUE_RECORD ||
                 left.type == APHELION_VALUE_UNINITIALIZED) {
                 vm_set_error(vm, &instruction, "kind requires an initialized value");
             } else {

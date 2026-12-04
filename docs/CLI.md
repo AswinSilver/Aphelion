@@ -1,4 +1,4 @@
-# Aphelion CLI (0.1)
+# Aphelion CLI (0.2)
 
 The executable is named `aphelion.exe` on Windows and `aphelion` on Unix-like
 systems.
@@ -12,6 +12,16 @@ aphelion run file.agne
 Reads a `.agne` file, lexes and parses it, performs semantic analysis, compiles
 it to in-memory bytecode, and executes the entry function.  Program output is
 written to stdout; `receive()` reads stdin; diagnostics are written to stderr.
+
+The VM has a defensive default limit of 10,000,000 executed instructions.
+Long-running workloads can raise it explicitly:
+
+```text
+aphelion run --instruction-limit 2000000000 file.agne
+```
+
+`N` must be a positive decimal integer.  The limit is a safety bound, not a
+performance setting; exhausting it is a controlled runtime error.
 
 ```text
 aphelion check file.agne

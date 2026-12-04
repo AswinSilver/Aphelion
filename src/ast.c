@@ -51,6 +51,7 @@ static AstType empty_type(void) {
     AstType type;
     type.kind = TYPE_UNKNOWN;
     type.name = NULL;
+    type.record = NULL;
     type.explicitly_typed = false;
     return type;
 }
@@ -83,6 +84,20 @@ AstFunction *ast_function_new(SourceSpan span, const char *name) {
     return function;
 }
 
+AstRecord *ast_record_new(SourceSpan span, const char *name) {
+    AstRecord *record = (AstRecord *)calloc(1u, sizeof(*record));
+    if (record == NULL) {
+        return NULL;
+    }
+    record->span = span;
+    record->name = ast_strdup(name);
+    if (name != NULL && record->name == NULL) {
+        free(record);
+        return NULL;
+    }
+    return record;
+}
+
 AstBlock *ast_block_new(SourceSpan span) {
     AstBlock *block = (AstBlock *)calloc(1u, sizeof(*block));
     if (block != NULL) {
@@ -110,6 +125,10 @@ AstExpr *ast_expr_new(AstExprKind kind, SourceSpan span) {
         expression->span = span;
         expression->depth = 1u;
         expression->inferred_type = TYPE_UNKNOWN;
+        if (kind == AST_EXPR_MEMBER) {
+            expression->as.member.native_index = -1;
+            expression->as.member.field = NULL;
+        }
     }
     return expression;
 }
@@ -146,6 +165,36 @@ bool ast_function_add_parameter(AstFunction *function, AstParameter parameter) {
     return true;
 }
 
+bool ast_record_add_field(AstRecord *record, AstRecordField field) {
+    if (record == NULL ||
+        !grow_array((void **)&record->fields, &record->field_capacity,
+                    record->field_count + 1u, sizeof(*record->fields))) {
+        return false;
+    }
+    record->fields[record->field_count++] = field;
+    return true;
+}
+
+bool ast_assemble_add_field(AstExpr *assemble, char *name, AstExpr *value) {
+    if (assemble == NULL || assemble->kind != AST_EXPR_ASSEMBLE ||
+        name == NULL || value == NULL ||
+        assemble->as.assemble.field_count == SIZE_MAX ||
+        !grow_array((void **)&assemble->as.assemble.field_names,
+                    &assemble->as.assemble.field_name_capacity,
+                    assemble->as.assemble.field_count + 1u,
+                    sizeof(*assemble->as.assemble.field_names)) ||
+        !grow_array((void **)&assemble->as.assemble.values,
+                    &assemble->as.assemble.value_capacity,
+                    assemble->as.assemble.field_count + 1u,
+                    sizeof(*assemble->as.assemble.values))) {
+        return false;
+    }
+    assemble->as.assemble.field_names[assemble->as.assemble.field_count] = name;
+    assemble->as.assemble.values[assemble->as.assemble.field_count] = value;
+    assemble->as.assemble.field_count += 1u;
+    return true;
+}
+
 bool ast_call_add_argument(AstExpr *call, AstExpr *argument) {
     if (call == NULL || call->kind != AST_EXPR_CALL || argument == NULL ||
         !grow_array((void **)&call->as.call.arguments,
@@ -177,6 +226,7 @@ static void free_type(AstType *type) {
     }
     free(type->name);
     type->name = NULL;
+    type->record = NULL;
 }
 
 static void free_expr(AstExpr *expression);
@@ -241,6 +291,15 @@ static void free_expr(AstExpr *expression) {
         free_expr(expression->as.member.target);
         free(expression->as.member.name);
         break;
+    case AST_EXPR_ASSEMBLE:
+        free(expression->as.assemble.record_name);
+        for (i = 0u; i < expression->as.assemble.field_count; ++i) {
+            free(expression->as.assemble.field_names[i]);
+            free_expr(expression->as.assemble.values[i]);
+        }
+        free(expression->as.assemble.field_names);
+        free(expression->as.assemble.values);
+        break;
     }
     free(expression);
 }
@@ -288,6 +347,20 @@ static void free_stmt(AstStmt *statement) {
     free(statement);
 }
 
+static void free_record(AstRecord *record) {
+    size_t i;
+    if (record == NULL) {
+        return;
+    }
+    free(record->name);
+    for (i = 0u; i < record->field_count; ++i) {
+        free(record->fields[i].name);
+        free_type(&record->fields[i].type);
+    }
+    free(record->fields);
+    free(record);
+}
+
 static void free_function(AstFunction *function) {
     size_t i;
     if (function == NULL) {
@@ -312,6 +385,8 @@ void ast_program_free(AstProgram *program) {
     for (i = 0u; i < program->item_count; ++i) {
         if (program->items[i].kind == AST_TOP_FUNCTION) {
             free_function(program->items[i].as.function);
+        } else if (program->items[i].kind == AST_TOP_RECORD) {
+            free_record(program->items[i].as.record);
         } else {
             free_stmt(program->items[i].as.statement);
         }
@@ -328,6 +403,7 @@ void ast_program_free(AstProgram *program) {
 void ast_expr_free(AstExpr *expression) { free_expr(expression); }
 void ast_stmt_free(AstStmt *statement) { free_stmt(statement); }
 void ast_function_free(AstFunction *function) { free_function(function); }
+void ast_record_free(AstRecord *record) { free_record(record); }
 
 const char *type_kind_name(TypeKind type) {
     switch (type) {
@@ -351,6 +427,7 @@ const char *type_kind_name(TypeKind type) {
     case TYPE_LIST_TEXT: return "[text]";
     case TYPE_LIST_GLYPH: return "[glyph]";
     case TYPE_LIST_EMPTY: return "[]";
+    case TYPE_RECORD: return "record";
     case TYPE_ERROR:
         return "<error>";
     case TYPE_UNKNOWN:
@@ -364,7 +441,8 @@ bool type_kind_is_numeric(TypeKind type) {
 }
 
 bool type_kind_is_value(TypeKind type) {
-    return (type >= TYPE_WHOLE && type <= TYPE_HOLLOW) || type_kind_is_list(type);
+    return (type >= TYPE_WHOLE && type <= TYPE_HOLLOW) ||
+           type_kind_is_list(type) || type == TYPE_RECORD;
 }
 
 bool type_kind_is_list(TypeKind type) {

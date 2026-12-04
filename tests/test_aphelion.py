@@ -52,6 +52,32 @@ def test_help_and_version(aphelion_executable: Path) -> None:
     assert version_result.stdout.startswith("aphelion ")
 
 
+def test_cli_instruction_limit_override(
+    aphelion_executable: Path, tmp_path: Path
+) -> None:
+    source = write_program(tmp_path, "loop.agne", "cycle bright { }\n")
+
+    limited = run_cli(
+        aphelion_executable,
+        "run",
+        "--instruction-limit",
+        "100",
+        str(source),
+    )
+    invalid = run_cli(
+        aphelion_executable,
+        "run",
+        "--instruction-limit",
+        "zero",
+        str(source),
+    )
+
+    assert limited.returncode == 1
+    assert "instruction limit" in limited.stderr
+    assert invalid.returncode == 2
+    assert "invalid instruction limit" in invalid.stderr
+
+
 def test_lexer_tokens_and_comments(aphelion_executable: Path, tmp_path: Path) -> None:
     source = write_program(
         tmp_path,

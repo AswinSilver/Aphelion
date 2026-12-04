@@ -68,7 +68,11 @@ typedef enum AphelionOpcode {
     APHELION_OP_LIST,  /* operand: count; operand2: primitive element type */
     APHELION_OP_INDEX,
     APHELION_OP_SOURCE, /* operand: nonempty, NUL-free text constant; operand2: 0 */
-    APHELION_OP_NATIVE_CALL /* operand: native function index; operand2: argc */
+    APHELION_OP_NATIVE_CALL, /* operand: native function index; operand2: argc */
+    /* Records are appended so every pre-existing opcode number is stable. */
+    APHELION_OP_ASSEMBLE,  /* operand: type-name constant; operand2: field count */
+    APHELION_OP_GET_FIELD, /* operand: field-name constant; operand2: 0 */
+    APHELION_OP_SET_FIELD  /* operand: field-name constant; operand2: 0 */
 } AphelionOpcode;
 
 typedef struct AphelionInstruction {

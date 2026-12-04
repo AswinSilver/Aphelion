@@ -266,6 +266,25 @@ static int add_constant(CompilerState *state, AphelionValue value,
     return index;
 }
 
+static int add_text_constant(CompilerState *state, const char *text,
+                             AphelionSourceLocation location) {
+    AphelionValue value;
+    int index;
+    if (text == NULL || text[0] == '\0') {
+        compile_error_at(state, location,
+                         "record metadata requires a nonempty name");
+        return -1;
+    }
+    value = aphelion_value_text(text);
+    if (value.type != APHELION_VALUE_TEXT) {
+        compile_error_at(state, location, "out of memory creating record metadata");
+        return -1;
+    }
+    index = add_constant(state, value, location);
+    aphelion_value_destroy(&value);
+    return index;
+}
+
 static int add_global(CompilerState *state, const char *name,
                       AphelionSourceLocation location) {
     int index;
@@ -659,6 +678,72 @@ static bool compile_assignment(CompilerState *state, const AstExpr *expression) 
     while (target != NULL && target->kind == AST_EXPR_GROUP) {
         target = target->as.group.inner;
     }
+    if (target != NULL && target->kind == AST_EXPR_MEMBER) {
+        const AstExpr *chain[128];
+        size_t depth = 0u;
+        const AstExpr *node = target;
+        const AstExpr *root;
+        const AstRecordField *field;
+        AphelionSourceLocation location = expr_location(state, expression);
+        while (node != NULL && node->kind == AST_EXPR_MEMBER) {
+            if (depth == sizeof(chain) / sizeof(chain[0])) {
+                compile_error_expr(state, expression,
+                                   "record field assignment is nested too deeply");
+                return false;
+            }
+            chain[depth++] = node;
+            node = node->as.member.target;
+            while (node != NULL && node->kind == AST_EXPR_GROUP) {
+                node = node->as.group.inner;
+            }
+        }
+        root = node;
+        field = chain[0]->as.member.field;
+        if (root == NULL || root->kind != AST_EXPR_NAME || field == NULL) {
+            compile_error_expr(state, expression,
+                               "record field assignment is not resolved");
+            return false;
+        }
+        if (expression->as.assignment.op != AST_ASSIGN_SET) {
+            compile_error_expr(state, expression,
+                               "record fields support only '=' assignment");
+            return false;
+        }
+        slot = resolve_name(state, root->as.name.name, root->resolved_symbol,
+                            &local, &global);
+        if (slot < 0) {
+            compile_error_expr(state, expression, "unknown assignment target '%s'",
+                               root->as.name.name != NULL
+                                   ? root->as.name.name : "<null>");
+            return false;
+        }
+        if (!compile_name(state, root)) return false;
+        for (size_t level = depth - 1u; level > 0u; --level) {
+            int name_constant = add_text_constant(
+                state, chain[level]->as.member.name, location);
+            if (name_constant < 0 ||
+                !emit_checked(state, APHELION_OP_DUP, 0, 0, location) ||
+                !emit_checked(state, APHELION_OP_GET_FIELD, name_constant, 0,
+                              location)) {
+                return false;
+            }
+        }
+        if (!compile_as(state, expression->as.assignment.value,
+                        field->type.kind)) return false;
+        for (size_t level = 0u; level < depth; ++level) {
+            int name_constant = add_text_constant(
+                state, chain[level]->as.member.name, location);
+            if (name_constant < 0 ||
+                !emit_checked(state, APHELION_OP_SET_FIELD, name_constant, 0,
+                              location)) {
+                return false;
+            }
+        }
+        return emit_checked(state, APHELION_OP_DUP, 0, 0, location) &&
+               emit_checked(state, local ? APHELION_OP_STORE_LOCAL
+                                         : APHELION_OP_STORE_GLOBAL,
+                            slot, 0, location);
+    }
     if (target == NULL || target->kind != AST_EXPR_NAME) {
         compile_error_expr(state, expression, "assignment target must be a name");
         return false;
@@ -833,6 +918,67 @@ static bool compile_list(CompilerState *state, const AstExpr *expression) {
                         expr_location(state, expression));
 }
 
+static AstRecordField *find_record_field(const AstRecord *record,
+                                         const char *name) {
+    size_t i;
+    if (record == NULL || name == NULL) {
+        return NULL;
+    }
+    for (i = 0u; i < record->field_count; ++i) {
+        if (record->fields[i].name != NULL &&
+            strcmp(record->fields[i].name, name) == 0) {
+            return (AstRecordField *)&record->fields[i];
+        }
+    }
+    return NULL;
+}
+
+static bool compile_assemble(CompilerState *state, const AstExpr *expression) {
+    const AstRecord *record = expression->as.assemble.record;
+    AphelionSourceLocation location = expr_location(state, expression);
+    int type_constant;
+    size_t i;
+    if (record == NULL) {
+        compile_error_expr(state, expression,
+                           "record construction was not resolved");
+        return false;
+    }
+    if (expression->as.assemble.field_count > INT32_MAX) {
+        compile_error_expr(state, expression, "too many record fields");
+        return false;
+    }
+    type_constant = add_text_constant(state, record->name, location);
+    if (type_constant < 0) return false;
+    for (i = 0u; i < expression->as.assemble.field_count; ++i) {
+        AstRecordField *field = find_record_field(
+            record, expression->as.assemble.field_names[i]);
+        int name_constant = add_text_constant(
+            state, expression->as.assemble.field_names[i], location);
+        if (name_constant < 0 ||
+            !emit_checked(state, APHELION_OP_CONSTANT, name_constant, 0, location) ||
+            !compile_as(state, expression->as.assemble.values[i],
+                        field != NULL ? field->type.kind : TYPE_UNKNOWN)) {
+            return false;
+        }
+    }
+    return emit_checked(state, APHELION_OP_ASSEMBLE, type_constant,
+                        (int32_t)expression->as.assemble.field_count, location);
+}
+
+static bool compile_member(CompilerState *state, const AstExpr *expression) {
+    AphelionSourceLocation location = expr_location(state, expression);
+    int name_constant;
+    if (expression->as.member.field == NULL) {
+        compile_error_expr(state, expression,
+                           "member access is only supported for records and native calls");
+        return false;
+    }
+    if (!compile_expr(state, expression->as.member.target)) return false;
+    name_constant = add_text_constant(state, expression->as.member.name, location);
+    return name_constant >= 0 &&
+           emit_checked(state, APHELION_OP_GET_FIELD, name_constant, 0, location);
+}
+
 static bool compile_expr(CompilerState *state, const AstExpr *expression) {
     size_t jump;
     int emitted_jump;
@@ -844,6 +990,10 @@ static bool compile_expr(CompilerState *state, const AstExpr *expression) {
     switch (expression->kind) {
     case AST_EXPR_LIST:
         return compile_list(state, expression);
+    case AST_EXPR_ASSEMBLE:
+        return compile_assemble(state, expression);
+    case AST_EXPR_MEMBER:
+        return compile_member(state, expression);
     case AST_EXPR_INDEX:
         return compile_expr(state, expression->as.index.target) &&
                compile_expr(state, expression->as.index.index) &&
@@ -1206,7 +1356,7 @@ static bool compile_entry(CompilerState *state) {
     }
     for (i = 0u; i < state->program->item_count; ++i) {
         const AstTopLevel *item = &state->program->items[i];
-        if (item->kind == AST_TOP_FUNCTION) continue;
+        if (item->kind == AST_TOP_FUNCTION || item->kind == AST_TOP_RECORD) continue;
         state->entry_top_level = true;
         if (item->as.statement == NULL ||
             !emit_source(state, source_location(state->program, item->span.start)) ||

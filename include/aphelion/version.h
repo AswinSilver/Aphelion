@@ -3,6 +3,6 @@
 
 /* The checked-in release identity. Keep this as the only software version
  * source; the CLI and release tooling consume it directly. */
-#define APHELION_VERSION "0.1.0"
+#define APHELION_VERSION "0.2.0"
 
 #endif

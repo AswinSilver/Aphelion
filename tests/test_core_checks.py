@@ -40,8 +40,10 @@ def core_executable(tmp_path_factory):
 
 
 def test_allocation_failures_release_partial_state(core_executable):
+    # The sweep covers every scenario at every allocation point, including the
+    # Records scenarios. Compile+run per point makes it intentionally slow.
     result = subprocess.run([str(core_executable)], capture_output=True,
-                            text=True, encoding="utf-8", timeout=30)
+                            text=True, encoding="utf-8", timeout=180)
     assert result.returncode == 0, result.stderr[-4000:]
     assert "cleanup checks passed" in result.stdout
 

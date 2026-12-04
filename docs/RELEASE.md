@@ -40,9 +40,10 @@ Each archive has one top-level directory named after the archive and contains:
 - the `.agne` examples, including `examples/lib/math.agne`, used by the module
   example;
 - any non-system Windows runtime files discovered for that native executable,
-  beside the executable.  This includes the OpenSSL runtime that the ACSL
-  cryptography module requires (`libcrypto-4-x64.dll` with the current MSYS2
-  OpenSSL 4.x, `libcrypto-3-x64.dll` with OpenSSL 3.x);
+  beside the executable.  This includes the OpenSSL runtime that the ACSL and
+  ANSL native modules require (`libssl-<major>-x64.dll` and
+  `libcrypto-<major>-x64.dll`; for example, `libssl-4-x64.dll` and
+  `libcrypto-4-x64.dll` with the current MSYS2 OpenSSL 4.x, or the 3.x names);
 - `manifest.json`, recording the version, platform, native identity,
   dependency inspector, executable hash, dependency information, and every
   payload file hash; and
@@ -63,11 +64,11 @@ examples and modules retain their relative layout.
 
 ### Windows x64 UCRT64
 
-Extract `aphelion-0.1.0-windows.zip`, then add its directory to the user PATH.
+Extract `aphelion-0.2.0-windows.zip`, then add its directory to the user PATH.
 For a PowerShell session, for example:
 
 ```powershell
-$install = "$HOME\Apps\aphelion-0.1.0-windows"
+$install = "$HOME\Apps\aphelion-0.2.0-windows"
 $env:Path = "$install;$env:Path"
 aphelion.exe --version
 ```
@@ -87,8 +88,8 @@ PATH:
 
 ```sh
 mkdir -p "$HOME/opt"
-tar -xzf aphelion-0.1.0-linux.tar.gz -C "$HOME/opt"
-export PATH="$HOME/opt/aphelion-0.1.0-linux:$PATH"
+tar -xzf aphelion-0.2.0-linux.tar.gz -C "$HOME/opt"
+export PATH="$HOME/opt/aphelion-0.2.0-linux:$PATH"
 aphelion --version
 ```
 
@@ -105,6 +106,7 @@ Run source explicitly with the `run` command:
 ```sh
 aphelion run examples/hello.agne
 aphelion run examples/factorial.agne
+aphelion run examples/records.agne
 aphelion check examples/hello.agne
 ```
 
@@ -150,12 +152,13 @@ system libraries are expected to come from the target operating system.
 Resolved non-system Windows runtime files are included beside the executable
 when the packaging tool can safely identify them. The current Linux binary
 uses only host glibc/loader/system libraries plus the distribution's
-`libcrypto.so.3` (OpenSSL 3.x), so no Linux private-library search path is
-needed; the packager rejects a future Linux binary with a private
+`libssl.so.3` and `libcrypto.so.3` (OpenSSL 3.x), so no Linux private-library
+search path is needed; the packager rejects a future Linux binary with a private
 shared-library dependency until a verified RPATH/launcher is implemented. A
 package is not a guarantee that an unsupported operating system, CPU
 architecture, or older Linux C library will run it.  The Windows package ships
-the matching `libcrypto-<major>-x64.dll` beside `aphelion.exe`; end users never
+the matching `libssl-<major>-x64.dll` and `libcrypto-<major>-x64.dll` beside
+`aphelion.exe`; end users never
 need OpenSSL development headers or a compiler.
 
 The archive contains the release examples and modules, not a general-purpose
@@ -169,14 +172,14 @@ in the language and reliability documentation.
 Verify the archive before extraction. On Linux:
 
 ```sh
-sha256sum -c aphelion-0.1.0-linux.tar.gz.sha256
+sha256sum -c aphelion-0.2.0-linux.tar.gz.sha256
 ```
 
 On PowerShell, compare the printed hash with the sidecar:
 
 ```powershell
-(Get-FileHash .\aphelion-0.1.0-windows.zip -Algorithm SHA256).Hash.ToLower()
-Get-Content .\aphelion-0.1.0-windows.zip.sha256
+(Get-FileHash .\aphelion-0.2.0-windows.zip -Algorithm SHA256).Hash.ToLower()
+Get-Content .\aphelion-0.2.0-windows.zip.sha256
 ```
 
 After extraction, `SHA256SUMS` can be checked from the archive's top-level

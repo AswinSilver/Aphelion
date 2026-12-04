@@ -463,8 +463,14 @@ static bool resolve_module(ModuleLoader *loader, size_t index, unsigned depth) {
             module_error(loader, item->span.start, "out of memory linking module items");
             return false;
         }
-        /* Ownership moved. NULL is accepted by AST destruction for both arms. */
-        item->as.statement = NULL;
+        /* Ownership moved. NULL is accepted by AST destruction for every arm. */
+        if (item->kind == AST_TOP_FUNCTION) {
+            item->as.function = NULL;
+        } else if (item->kind == AST_TOP_RECORD) {
+            item->as.record = NULL;
+        } else {
+            item->as.statement = NULL;
+        }
     }
     loader->nodes[index].state = 2u;
     return true;
@@ -554,6 +560,8 @@ AstProgram *aphelion_module_parse(const char *filename, const char *source,
         for (i = 0u; i < result->item_count; ++i) {
             if (result->items[i].kind == AST_TOP_FUNCTION)
                 ast_function_free(result->items[i].as.function);
+            else if (result->items[i].kind == AST_TOP_RECORD)
+                ast_record_free(result->items[i].as.record);
             else ast_stmt_free(result->items[i].as.statement);
         }
         result->item_count = 0u;

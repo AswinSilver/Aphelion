@@ -180,7 +180,7 @@ def crypto_include_flags():
 
 
 def crypto_libraries():
-    """Link flags for the OpenSSL libcrypto runtime used by ACSL."""
+    """Link flags for the OpenSSL runtime used by ACSL and ANSL."""
     override = os.environ.get("APHELION_CRYPTO_LIBS")
     if override is not None:
         return split_arguments(override)
@@ -188,7 +188,8 @@ def crypto_libraries():
     root = openssl_root()
     if root is not None and (root / "lib").is_dir():
         libraries.append(f"-L{root / 'lib'}")
-    libraries.append("-lcrypto")
+    libraries.extend(["-lssl", "-lcrypto"])
+    libraries.extend(["-lws2_32"] if WINDOWS else ["-pthread"])
     return libraries
 
 

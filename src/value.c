@@ -13,6 +13,49 @@ static AphelionValue value_with_type(AphelionValueType type) {
     return value;
 }
 
+static AphelionText *text_alloc(const char *text, size_t length) {
+    AphelionText *owned;
+    if (text == NULL) {
+        text = "";
+        length = 0u;
+    }
+    if (length > SIZE_MAX - sizeof(*owned) - 1u) {
+        return NULL;
+    }
+    owned = (AphelionText *)malloc(sizeof(*owned) + length + 1u);
+    if (owned == NULL) {
+        return NULL;
+    }
+    owned->references = 1u;
+    owned->length = length;
+    if (length != 0u) {
+        memcpy(owned->bytes, text, length);
+    }
+    owned->bytes[length] = '\0';
+    return owned;
+}
+
+static AphelionText *text_retain(AphelionText *text) {
+    if (text != NULL && text->references != SIZE_MAX) {
+        text->references += 1u;
+    }
+    return text;
+}
+
+static void text_release(AphelionText *text) {
+    if (text == NULL) {
+        return;
+    }
+    if (text->references == SIZE_MAX) {
+        return;
+    }
+    if (text->references > 1u) {
+        text->references -= 1u;
+    } else {
+        free(text);
+    }
+}
+
 AphelionValue aphelion_value_hollow(void) {
     return value_with_type(APHELION_VALUE_HOLLOW);
 }
@@ -53,25 +96,10 @@ AphelionValue aphelion_value_function(uint32_t function_index) {
 
 AphelionValue aphelion_value_text_n(const char *text, size_t length) {
     AphelionValue result = value_with_type(APHELION_VALUE_TEXT);
-    AphelionText *owned;
-
-    if (text == NULL) {
-        text = "";
-        length = 0u;
-    }
-    if (length > SIZE_MAX - sizeof(*owned) - 1u) {
-        return aphelion_value_hollow();
-    }
-    owned = (AphelionText *)malloc(sizeof(*owned) + length + 1u);
+    AphelionText *owned = text_alloc(text, length);
     if (owned == NULL) {
         return aphelion_value_hollow();
     }
-    owned->references = 1u;
-    owned->length = length;
-    if (length != 0u) {
-        memcpy(owned->bytes, text, length);
-    }
-    owned->bytes[length] = '\0';
     result.as.text = owned;
     return result;
 }
@@ -112,6 +140,130 @@ AphelionValue aphelion_value_list(AphelionValueType element_type,
     return result;
 }
 
+AphelionValue aphelion_value_record(const char *type_name,
+                                    const char *const *field_names,
+                                    const AphelionValue *fields, size_t count) {
+    AphelionValue result = value_with_type(APHELION_VALUE_RECORD);
+    AphelionRecord *owned;
+    size_t i;
+    size_t j;
+
+    if (type_name == NULL || type_name[0] == '\0' ||
+        field_names == NULL || fields == NULL || count == 0u ||
+        count > (SIZE_MAX - sizeof(*owned)) / sizeof(owned->fields[0])) {
+        return aphelion_value_hollow();
+    }
+    for (i = 0u; i < count; ++i) {
+        if (field_names[i] == NULL || field_names[i][0] == '\0') {
+            return aphelion_value_hollow();
+        }
+        for (j = 0u; j < i; ++j) {
+            if (strcmp(field_names[i], field_names[j]) == 0) {
+                return aphelion_value_hollow();
+            }
+        }
+        if (fields[i].type == APHELION_VALUE_UNINITIALIZED ||
+            fields[i].type == APHELION_VALUE_SILENT) {
+            return aphelion_value_hollow();
+        }
+    }
+    owned = (AphelionRecord *)calloc(1u, sizeof(*owned) +
+                                          count * sizeof(owned->fields[0]));
+    if (owned == NULL) {
+        return aphelion_value_hollow();
+    }
+    owned->references = 1u;
+    owned->field_count = count;
+    owned->type_name = text_alloc(type_name, strlen(type_name));
+    if (owned->type_name == NULL) {
+        free(owned);
+        return aphelion_value_hollow();
+    }
+    for (i = 0u; i < count; ++i) {
+        owned->fields[i].name = text_alloc(field_names[i],
+                                           strlen(field_names[i]));
+        if (owned->fields[i].name == NULL) {
+            result.as.record = owned;
+            aphelion_value_destroy(&result);
+            return aphelion_value_hollow();
+        }
+        owned->fields[i].value = aphelion_value_copy(fields[i]);
+    }
+    result.as.record = owned;
+    return result;
+}
+
+bool aphelion_value_record_get(AphelionValue record, const char *field_name,
+                               AphelionValue *result) {
+    size_t i;
+    if (record.type != APHELION_VALUE_RECORD || record.as.record == NULL ||
+        field_name == NULL || result == NULL) {
+        return false;
+    }
+    for (i = 0u; i < record.as.record->field_count; ++i) {
+        const AphelionText *name = record.as.record->fields[i].name;
+        if (name != NULL && strcmp(name->bytes, field_name) == 0) {
+            *result = aphelion_value_copy(record.as.record->fields[i].value);
+            return true;
+        }
+    }
+    return false;
+}
+
+AphelionValue aphelion_value_record_set(AphelionValue record,
+                                        const char *field_name,
+                                        AphelionValue value) {
+    AphelionValue result = value_with_type(APHELION_VALUE_RECORD);
+    AphelionRecord *source;
+    AphelionRecord *owned;
+    size_t target = SIZE_MAX;
+    size_t i;
+
+    if (record.type != APHELION_VALUE_RECORD || record.as.record == NULL ||
+        field_name == NULL || value.type == APHELION_VALUE_UNINITIALIZED ||
+        value.type == APHELION_VALUE_SILENT) {
+        return aphelion_value_hollow();
+    }
+    source = record.as.record;
+    for (i = 0u; i < source->field_count; ++i) {
+        if (source->fields[i].name != NULL &&
+            strcmp(source->fields[i].name->bytes, field_name) == 0) {
+            target = i;
+            break;
+        }
+    }
+    if (target == SIZE_MAX ||
+        source->field_count >
+            (SIZE_MAX - sizeof(*owned)) / sizeof(owned->fields[0])) {
+        return aphelion_value_hollow();
+    }
+    owned = (AphelionRecord *)calloc(1u, sizeof(*owned) +
+                                          source->field_count *
+                                              sizeof(owned->fields[0]));
+    if (owned == NULL) {
+        return aphelion_value_hollow();
+    }
+    owned->references = 1u;
+    owned->field_count = source->field_count;
+    owned->type_name = text_retain(source->type_name);
+    for (i = 0u; i < source->field_count; ++i) {
+        owned->fields[i].name = text_retain(source->fields[i].name);
+        owned->fields[i].value = i == target
+                                    ? aphelion_value_copy(value)
+                                    : aphelion_value_copy(source->fields[i].value);
+    }
+    result.as.record = owned;
+    return result;
+}
+
+const char *aphelion_value_record_type_name(AphelionValue value) {
+    if (value.type != APHELION_VALUE_RECORD || value.as.record == NULL ||
+        value.as.record->type_name == NULL) {
+        return NULL;
+    }
+    return value.as.record->type_name->bytes;
+}
+
 AphelionValue aphelion_value_copy(AphelionValue value) {
     if (value.type == APHELION_VALUE_TEXT && value.as.text != NULL &&
         value.as.text->references != SIZE_MAX) {
@@ -120,6 +272,10 @@ AphelionValue aphelion_value_copy(AphelionValue value) {
     if (value.type == APHELION_VALUE_LIST && value.as.list != NULL &&
         value.as.list->references != SIZE_MAX) {
         value.as.list->references += 1u;
+    }
+    if (value.type == APHELION_VALUE_RECORD && value.as.record != NULL &&
+        value.as.record->references != SIZE_MAX) {
+        value.as.record->references += 1u;
     }
     return value;
 }
@@ -160,6 +316,21 @@ void aphelion_value_destroy(AphelionValue *value) {
             free(value->as.list);
         }
     }
+    if (value->type == APHELION_VALUE_RECORD && value->as.record != NULL) {
+        if (value->as.record->references == SIZE_MAX) {
+            /* Match the pinned saturated reference-count policy. */
+        } else if (value->as.record->references > 1u) {
+            value->as.record->references -= 1u;
+        } else {
+            size_t i;
+            for (i = 0u; i < value->as.record->field_count; ++i) {
+                text_release(value->as.record->fields[i].name);
+                aphelion_value_destroy(&value->as.record->fields[i].value);
+            }
+            text_release(value->as.record->type_name);
+            free(value->as.record);
+        }
+    }
     *value = aphelion_value_hollow();
 }
 
@@ -185,6 +356,8 @@ const char *aphelion_value_type_name(AphelionValueType type) {
         return "uninitialized";
     case APHELION_VALUE_LIST:
         return "list";
+    case APHELION_VALUE_RECORD:
+        return "record";
     default:
         return "<invalid>";
     }
@@ -205,6 +378,8 @@ bool aphelion_value_truthy(AphelionValue value) {
         return value.as.text != NULL && value.as.text->length != 0u;
     case APHELION_VALUE_LIST:
         return value.as.list != NULL && value.as.list->length != 0u;
+    case APHELION_VALUE_RECORD:
+        return value.as.record != NULL;
     case APHELION_VALUE_GLYPH:
         return value.as.glyph != 0u;
     case APHELION_VALUE_FUNCTION:
@@ -283,6 +458,42 @@ bool aphelion_value_equal(AphelionValue left, AphelionValue right) {
         }
         return true;
     }
+    case APHELION_VALUE_RECORD: {
+        const AphelionRecord *a = left.as.record;
+        const AphelionRecord *b = right.as.record;
+        size_t i;
+        if (a == NULL || b == NULL) {
+            return a == b;
+        }
+        if (a->field_count != b->field_count || a->type_name == NULL ||
+            b->type_name == NULL ||
+            a->type_name->length != b->type_name->length ||
+            memcmp(a->type_name->bytes, b->type_name->bytes,
+                   a->type_name->length) != 0) {
+            return false;
+        }
+        for (i = 0u; i < a->field_count; ++i) {
+            size_t j;
+            bool found = false;
+            for (j = 0u; j < b->field_count; ++j) {
+                if (a->fields[i].name != NULL && b->fields[j].name != NULL &&
+                    a->fields[i].name->length == b->fields[j].name->length &&
+                    memcmp(a->fields[i].name->bytes, b->fields[j].name->bytes,
+                           a->fields[i].name->length) == 0) {
+                    if (!aphelion_value_equal(a->fields[i].value,
+                                              b->fields[j].value)) {
+                        return false;
+                    }
+                    found = true;
+                    break;
+                }
+            }
+            if (!found) {
+                return false;
+            }
+        }
+        return true;
+    }
     case APHELION_VALUE_WHOLE:
     case APHELION_VALUE_DECIMAL:
     default:
@@ -323,7 +534,8 @@ bool aphelion_value_write(FILE *out, AphelionValue value) {
     case APHELION_VALUE_FUNCTION:
         result = fprintf(out, "<function #%" PRIu32 ">", value.as.function);
         break;
-    case APHELION_VALUE_LIST: {
+    case APHELION_VALUE_LIST:
+    case APHELION_VALUE_RECORD: {
         char *text = aphelion_value_to_string(value);
         if (text == NULL) return false;
         result = fputs(text, out);
@@ -440,6 +652,48 @@ fail:
     return NULL;
 }
 
+static char *record_to_string(const AphelionRecord *record) {
+    char *buffer = NULL;
+    size_t used = 0u, capacity = 0u, i;
+    if (record == NULL || record->type_name == NULL ||
+        !append_string(&buffer, &used, &capacity,
+                       record->type_name->bytes,
+                       record->type_name->length) ||
+        !append_string(&buffer, &used, &capacity, " { ", 3u)) {
+        goto fail;
+    }
+    for (i = 0u; i < record->field_count; ++i) {
+        if (i != 0u && !append_string(&buffer, &used, &capacity, ", ", 2u)) {
+            goto fail;
+        }
+        if (record->fields[i].name == NULL ||
+            !append_string(&buffer, &used, &capacity,
+                           record->fields[i].name->bytes,
+                           record->fields[i].name->length) ||
+            !append_string(&buffer, &used, &capacity, ": ", 2u)) {
+            goto fail;
+        }
+        if (record->fields[i].value.type == APHELION_VALUE_TEXT) {
+            if (!append_quoted_text(&buffer, &used, &capacity,
+                                    record->fields[i].value.as.text)) {
+                goto fail;
+            }
+        } else {
+            char *item = aphelion_value_to_string(record->fields[i].value);
+            bool ok;
+            if (item == NULL) goto fail;
+            ok = append_string(&buffer, &used, &capacity, item, strlen(item));
+            free(item);
+            if (!ok) goto fail;
+        }
+    }
+    if (!append_string(&buffer, &used, &capacity, " }", 2u)) goto fail;
+    return buffer;
+fail:
+    free(buffer);
+    return NULL;
+}
+
 char *aphelion_value_to_string(AphelionValue value) {
     switch (value.type) {
     case APHELION_VALUE_HOLLOW:
@@ -474,6 +728,8 @@ char *aphelion_value_to_string(AphelionValue value) {
         return format_alloc("<function #%" PRIu32 ">", value.as.function);
     case APHELION_VALUE_LIST:
         return list_to_string(value.as.list);
+    case APHELION_VALUE_RECORD:
+        return record_to_string(value.as.record);
     default:
         return format_alloc("<invalid>");
     }

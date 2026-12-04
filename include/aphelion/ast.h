@@ -27,6 +27,9 @@ typedef struct SourceSpan {
 } SourceSpan;
 
 /* Scalar types and invariant lists of supported scalar elements. */
+typedef struct AstRecord AstRecord;
+typedef struct AstRecordField AstRecordField;
+
 typedef enum TypeKind {
     TYPE_UNKNOWN = 0,
     TYPE_ERROR,
@@ -42,7 +45,8 @@ typedef enum TypeKind {
     TYPE_LIST_SIGNAL,
     TYPE_LIST_TEXT,
     TYPE_LIST_GLYPH,
-    TYPE_LIST_EMPTY
+    TYPE_LIST_EMPTY,
+    TYPE_RECORD
 } TypeKind;
 
 /* Friendly aliases used by some clients of the public API. */
@@ -61,10 +65,12 @@ typedef enum TypeKind {
 #define AST_TYPE_LIST_TEXT TYPE_LIST_TEXT
 #define AST_TYPE_LIST_GLYPH TYPE_LIST_GLYPH
 #define AST_TYPE_LIST_EMPTY TYPE_LIST_EMPTY
+#define AST_TYPE_RECORD TYPE_RECORD
 
 typedef struct AstType {
     TypeKind kind;
     char *name;           /* optional spelling, owned by the node */
+    AstRecord *record;    /* resolved identity for TYPE_RECORD, else NULL */
     bool explicitly_typed;
 } AstType;
 
@@ -87,7 +93,8 @@ typedef enum AstExprKind {
     AST_EXPR_GROUP,
     AST_EXPR_LIST,
     AST_EXPR_INDEX,
-    AST_EXPR_MEMBER
+    AST_EXPR_MEMBER,
+    AST_EXPR_ASSEMBLE
 } AstExprKind;
 
 typedef enum AstUnaryOp {
@@ -131,6 +138,7 @@ struct AstExpr {
     SourceSpan span;
     unsigned depth; /* parser-maintained tree depth, bounded before recursion */
     TypeKind inferred_type;
+    AstRecord *inferred_record; /* resolved record identity when inferred_type is TYPE_RECORD */
     void *resolved_symbol; /* borrowed declaration/function node, if resolved */
 
     union {
@@ -182,7 +190,17 @@ struct AstExpr {
             AstExpr *target;
             char *name;
             int native_index; /* resolved native function, or -1 */
+            AstRecordField *field; /* resolved record field, or NULL */
         } member;
+        struct {
+            char *record_name;
+            AstRecord *record; /* resolved declaration, or NULL */
+            char **field_names;
+            AstExpr **values;
+            size_t field_count;
+            size_t field_name_capacity;
+            size_t value_capacity;
+        } assemble;
     } as;
 };
 
@@ -260,6 +278,22 @@ typedef struct AstParameter {
     AstType type;
 } AstParameter;
 
+struct AstRecordField {
+    SourceSpan span;
+    char *name;
+    AstType type;
+};
+
+struct AstRecord {
+    SourceSpan span;
+    char *name;
+    AstRecordField *fields;
+    size_t field_count;
+    size_t field_capacity;
+    bool resolved;  /* semantic pass completed */
+    bool resolving; /* recursion guard while resolving field types */
+};
+
 struct AstFunction {
     SourceSpan span;
     char *name;
@@ -273,7 +307,8 @@ struct AstFunction {
 typedef enum AstTopLevelKind {
     AST_TOP_FUNCTION = 0,
     AST_TOP_DECLARATION,
-    AST_TOP_EXPRESSION
+    AST_TOP_EXPRESSION,
+    AST_TOP_RECORD
 } AstTopLevelKind;
 
 typedef struct AstTopLevel {
@@ -282,11 +317,13 @@ typedef struct AstTopLevel {
     union {
         AstFunction *function;
         AstStmt *statement;
+        AstRecord *record;
     } as;
 } AstTopLevel;
 
 /* Native modules are linked by the runtime, not loaded from .agne files. */
 #define APHELION_NATIVE_MODULE_ACSL 0x1u
+#define APHELION_NATIVE_MODULE_ANSL 0x2u
 
 typedef struct AstProgram {
     char *filename;
@@ -303,6 +340,7 @@ typedef struct AstProgram {
 /* Basic constructors used by parser clients and by parser.c. */
 AstProgram *ast_program_new(const char *filename);
 AstFunction *ast_function_new(SourceSpan span, const char *name);
+AstRecord *ast_record_new(SourceSpan span, const char *name);
 AstBlock *ast_block_new(SourceSpan span);
 AstStmt *ast_stmt_new(AstStmtKind kind, SourceSpan span);
 AstExpr *ast_expr_new(AstExprKind kind, SourceSpan span);
@@ -310,8 +348,10 @@ AstExpr *ast_expr_new(AstExprKind kind, SourceSpan span);
 bool ast_program_add_item(AstProgram *program, AstTopLevel item);
 bool ast_block_add_statement(AstBlock *block, AstStmt *statement);
 bool ast_function_add_parameter(AstFunction *function, AstParameter parameter);
+bool ast_record_add_field(AstRecord *record, AstRecordField field);
 bool ast_call_add_argument(AstExpr *call, AstExpr *argument);
 bool ast_list_add_element(AstExpr *list, AstExpr *element);
+bool ast_assemble_add_field(AstExpr *assemble, char *name, AstExpr *value);
 
 /* Frees a complete tree, including all strings and child nodes. */
 void ast_program_free(AstProgram *program);
@@ -319,6 +359,7 @@ void ast_program_free(AstProgram *program);
 void ast_expr_free(AstExpr *expression);
 void ast_stmt_free(AstStmt *statement);
 void ast_function_free(AstFunction *function);
+void ast_record_free(AstRecord *record);
 
 const char *type_kind_name(TypeKind type);
 bool type_kind_is_numeric(TypeKind type);

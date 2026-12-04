@@ -53,19 +53,19 @@ reuse another platform's objects or CMake cache.
 ### Native is not necessarily standalone
 
 Inspect imports for each actual release toolchain. The locally verified i686
-GCC 16.1.0 binaries import `libmcfgthread-2.dll` and, because of the ACSL
-cryptography module, `libcrypto-3.dll`, as well as Windows CRT/system DLLs;
-they have no MSYS/Cygwin runtime imports. A copy of `aphelion.exe` with only
-those two DLLs beside it, run with PATH restricted to that directory and
-`System32`, printed the version and ran `examples/acsl_demo.agne` correctly, so
-the ACSL runtime dependency resolves from the package directory.
+GCC 16.1.0 binaries import `libmcfgthread-2.dll` and, because of the ACSL and
+ANSL native modules, `libssl-3.dll` and `libcrypto-3.dll`, as well as Windows
+CRT/system DLLs; they have no MSYS/Cygwin runtime imports. A copy of
+`aphelion.exe` with only those DLLs beside it, run with PATH restricted to that
+directory and `System32`, printed the version and ran `examples/acsl_demo.agne`
+and `examples/ansl_demo.agne` correctly, so the OpenSSL runtime dependency
+resolves from the package directory.
 
-The CI UCRT64 x64 build has a different import set: it bundles
-`libcrypto-4-x64.dll` from MSYS2's OpenSSL 4.x package, and its
-`manifest.json` records that DLL as the only non-system dependency. The
-bundled DLL name therefore follows the OpenSSL major version
-(`libcrypto-3-x64.dll` with OpenSSL 3.x, `libcrypto-4-x64.dll` with OpenSSL
-4.x); do not hard-code one spelling.
+The CI UCRT64 x64 build has a different import set: it bundles the OpenSSL
+runtime DLLs from MSYS2's OpenSSL package (`libssl-<major>-x64.dll` and
+`libcrypto-<major>-x64.dll`), and its `manifest.json` records them as
+non-system dependencies. The bundled DLL names therefore follow the OpenSSL
+major version; do not hard-code one spelling.
 
 Before distributing binaries, supply any required redistributable toolchain
 DLLs with their licenses, or use and verify an appropriate self-contained
