@@ -1,0 +1,25 @@
+// ANSL demo: IP parsing, addressing, classification, and CIDR arithmetic.
+// Run it with: aphelion run examples/ansl_demo.agne
+//
+// DNS, TCP, TLS, and HTTP helpers are covered in docs/ANSL.md; this example
+// stays offline and deterministic so it can run in release smoke checks.
+summon ansl
+
+reveal(ansl.is_ipv4("192.168.1.10"))
+reveal(ansl.is_ipv6("192.168.1.10"))
+reveal(ansl.ip_version("::1"))
+reveal(ansl.ip_class("10.0.0.1"))
+reveal(ansl.normalize_ip("2001:0db8:0:0:0:0:0:1"))
+
+forge range = ansl.cidr_info("192.168.1.10/24")
+reveal("network: " + ansl.report_field(range, "network"))
+reveal("broadcast: " + ansl.report_field(range, "broadcast"))
+reveal("usable: " + ansl.report_field(range, "addresses"))
+reveal(ansl.network_address("10.1.2.3/8"))
+reveal(ansl.subnet_mask("10.1.2.3/8"))
+
+when ansl.ip_in_range("10.1.2.3", "10.0.0.0/8") {
+    reveal("range: inside")
+} otherwise {
+    reveal("range: outside")
+}

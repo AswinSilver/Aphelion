@@ -393,6 +393,11 @@ jobs:
               $crypto -notmatch 'tamper rejected') {
             throw "packaged Windows ACSL demo failed: $crypto"
           }
+          $network = (& $exe run (Join-Path $root.FullName "examples\ansl_demo.agne") 2>&1 | Out-String)
+          if ($LASTEXITCODE -ne 0 -or $network -notmatch 'network: 192\.168\.1\.0' -or
+              $network -notmatch 'range: inside') {
+            throw "packaged Windows ANSL demo failed: $network"
+          }
           Write-Host "Windows package executed with a sanitized PATH and no development toolchain"
 
   linux-clean-install:
@@ -522,4 +527,7 @@ jobs:
           crypto="$(env -i HOME="$HOME" PATH=/usr/bin:/bin "$root/aphelion" run "$root/examples/acsl_demo.agne")"
           grep -qx 'decrypted: secret message' <<< "$crypto"
           grep -qx 'tamper rejected' <<< "$crypto"
+          network="$(env -i HOME="$HOME" PATH=/usr/bin:/bin "$root/aphelion" run "$root/examples/ansl_demo.agne")"
+          grep -qx 'network: 192.168.1.0' <<< "$network"
+          grep -qx 'range: inside' <<< "$network"
           echo "Linux package executed with a sanitized PATH and no development toolchain"

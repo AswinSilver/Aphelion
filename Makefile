@@ -11,11 +11,12 @@ PYTHON ?= python
 CC_COMMAND = $(subst \,/,$(CC))
 PYTHON_COMMAND = $(subst \,/,$(PYTHON))
 
-# OpenSSL provides hashing, HMAC, AEAD ciphers, and PBKDF2.  The documented
-# toolchains put its headers and libcrypto on the default search path; set
-# OPENSSL_CFLAGS/OPENSSL_LIBS to point at a custom prefix.
+# OpenSSL provides ACSL hashing, HMAC, AEAD ciphers, and PBKDF2, and the TLS
+# inspection in ANSL.  The documented toolchains put its headers, libssl, and
+# libcrypto on the default search path; set OPENSSL_CFLAGS/OPENSSL_LIBS to
+# point at a custom prefix.
 OPENSSL_CFLAGS ?=
-OPENSSL_LIBS ?= -lcrypto
+OPENSSL_LIBS ?= -lssl -lcrypto
 
 # `override` keeps the vendored Argon2 and OpenSSL include paths when CI passes
 # CPPFLAGS on the command line (command-line values otherwise replace +=).
@@ -29,11 +30,11 @@ LDFLAGS ?=
 ifeq ($(OS),Windows_NT)
 EXEEXT ?= .exe
 LDLIBS ?=
-LDLIBS += -lshell32
+LDLIBS += -lshell32 -lws2_32
 else
 EXEEXT ?=
 LDLIBS ?=
-LDLIBS += -lm
+LDLIBS += -lm -pthread
 endif
 LDLIBS += $(OPENSSL_LIBS)
 

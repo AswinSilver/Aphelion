@@ -12,6 +12,13 @@ set(APHELION_SOURCES
     src/acsl_hash.c
     src/acsl_key.c
     src/acsl_random.c
+    src/ansl.c
+    src/ansl_dns.c
+    src/ansl_http.c
+    src/ansl_ip.c
+    src/ansl_tcp.c
+    src/ansl_tls.c
+    src/ansl_util.c
     src/ast.c
     src/bytecode.c
     src/compiler.c
@@ -19,6 +26,7 @@ set(APHELION_SOURCES
     src/lexer.c
     src/main.c
     src/module.c
+    src/native.c
     src/parser.c
     src/semantic.c
     src/token.c
@@ -26,7 +34,7 @@ set(APHELION_SOURCES
     src/vm.c
 )
 
-find_package(OpenSSL 3.0 REQUIRED COMPONENTS Crypto)
+find_package(OpenSSL 3.0 REQUIRED COMPONENTS Crypto SSL)
 
 add_executable(aphelion ${APHELION_SOURCES})
 target_compile_features(aphelion PRIVATE c_std_11)
@@ -34,7 +42,7 @@ target_include_directories(aphelion PRIVATE
     "${CMAKE_CURRENT_SOURCE_DIR}/include"
     "${CMAKE_CURRENT_SOURCE_DIR}/third_party/argon2/include"
 )
-target_link_libraries(aphelion PRIVATE OpenSSL::Crypto)
+target_link_libraries(aphelion PRIVATE OpenSSL::SSL OpenSSL::Crypto)
 set_target_properties(aphelion PROPERTIES
     C_STANDARD 11
     C_STANDARD_REQUIRED YES
@@ -53,9 +61,10 @@ else()
 endif()
 
 if(WIN32)
-    target_link_libraries(aphelion PRIVATE shell32)
+    target_link_libraries(aphelion PRIVATE shell32 ws2_32)
 else()
-    target_link_libraries(aphelion PRIVATE m)
+    find_package(Threads REQUIRED)
+    target_link_libraries(aphelion PRIVATE m Threads::Threads)
 endif()
 
 option(APHELION_ENABLE_SANITIZERS

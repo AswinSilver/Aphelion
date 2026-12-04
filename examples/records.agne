@@ -1,0 +1,34 @@
+// Records: nested construction, field access, and copy-on-write assignment.
+// Run with: aphelion run examples/records.agne
+
+record Point {
+    x: whole
+    y: whole
+}
+
+record Segment {
+    start: Point
+    end: Point
+    label: text
+}
+
+shift origin = assemble Point { x: 1, y: 2 }
+shift segment = assemble Segment {
+    start: origin
+    end: assemble Point { x: 3, y: 4 }
+    label: "diagonal"
+}
+
+reveal(segment.start.x)
+reveal(segment.end.y)
+reveal(segment.label)
+reveal(kind(segment))
+reveal(to_text(segment))
+
+// Copy-on-write: this changes only segment, not origin or prior aliases.
+shift previous = segment
+segment.start.x = 10
+reveal(segment.start.x)
+reveal(previous.start.x)
+reveal(origin.x)
+reveal(to_text(segment))

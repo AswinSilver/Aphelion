@@ -1,4 +1,4 @@
-# Aphelion grammar (0.1)
+# Aphelion grammar (0.2)
 
 The notation below is EBNF-like.  `IDENTIFIER`, `WHOLE`, `DECIMAL`, `TEXT`,
 and `GLYPH` are tokens produced by the lexer.  `NEWLINE` and `;` are statement
@@ -8,7 +8,8 @@ separators.  Whitespace and comments are removed before parsing.
 
 ```ebnf
 program          ::= separator* (summon-statement separator+)* top-level* EOF ;
-top-level        ::= orbit-declaration | declaration | statement ;
+top-level        ::= record-declaration | orbit-declaration | declaration
+                   | statement ;
 summon-statement ::= "summon" (TEXT | native-module) ;
 native-module    ::= "acsl" ;  (* compiled-in native modules; other bare names are errors *)
 
@@ -38,6 +39,11 @@ cycle-statement  ::= "cycle" expression block ;
 traverse-statement ::= "traverse" IDENTIFIER "in" expression block ;
 escape-statement ::= "escape" ;
 skip-statement   ::= "skip" ;
+
+record-declaration ::= "record" IDENTIFIER "{" separator*
+                       [record-field (("," | separator+) record-field)*
+                        ["," | separator+]] "}" ;
+record-field     ::= IDENTIFIER ":" type-name ;
 ```
 
 `when` and `cycle` use ordinary expressions, including matched parentheses for
@@ -61,7 +67,8 @@ orbit-declaration ::= "orbit" IDENTIFIER "(" [parameter ("," parameter)*] ")"
                       "-" ">" type-name block ;
 parameter        ::= [type-name] IDENTIFIER [":" type-name] ;
 type-name        ::= "whole" | "decimal" | "signal" | "text"
-                   | "glyph" | "silent" | "[" list-element-type "]" ;
+                   | "glyph" | "silent" | "[" list-element-type "]"
+                   | IDENTIFIER ;  (* named record type *)
 list-element-type ::= "whole" | "decimal" | "signal" | "text" | "glyph" ;
 ```
 
@@ -87,14 +94,26 @@ postfix          ::= primary {"(" [expression ("," expression)*] ")"
                              | "." IDENTIFIER} ;
 primary          ::= WHOLE | DECIMAL | TEXT | GLYPH | "bright" | "dim"
                    | "hollow" | "receive" | "reveal" | IDENTIFIER
-                   | "(" expression ")" | list-literal ;
+                   | "(" expression ")" | list-literal | record-construction ;
 list-literal     ::= "[" [expression ("," expression)* [","]] "]" ;
+record-construction ::= "assemble" IDENTIFIER "{"
+                        [record-initializer (("," | separator+)
+                                             record-initializer)*
+                         ["," | separator+]] "}" ;
+record-initializer ::= IDENTIFIER ":" expression ;
 ```
 
 Assignment is right-associative.  All binary operator levels are left-
 associative.  Calls bind tighter than unary operators.  There is no implicit
 newline continuation after a complete primary when the next token begins a
 new statement.
+
+`record` and `assemble` are contextual words rather than reserved keywords.
+`record` begins a declaration only at top level when followed by an identifier,
+and `assemble` begins a construction only in expression position when followed
+by an identifier.  Both spellings remain available as ordinary variable and
+field names elsewhere.  Named record types are resolved by the semantic pass
+and share one type namespace.
 
 ## Lexical tokens
 

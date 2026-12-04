@@ -243,6 +243,9 @@ const char *aphelion_opcode_name(AphelionOpcode opcode) {
     case APHELION_OP_INDEX: return "INDEX";
     case APHELION_OP_SOURCE: return "SOURCE";
     case APHELION_OP_NATIVE_CALL: return "NATIVE_CALL";
+    case APHELION_OP_ASSEMBLE: return "ASSEMBLE";
+    case APHELION_OP_GET_FIELD: return "GET_FIELD";
+    case APHELION_OP_SET_FIELD: return "SET_FIELD";
     case APHELION_OP_OUTPUT: return "OUTPUT";
     case APHELION_OP_BREAK: return "BREAK";
     case APHELION_OP_SKIP: return "SKIP";
@@ -600,7 +603,7 @@ static bool validate_instruction(const AphelionBytecode *bytecode,
         return false;
     }
     opcode = (AphelionOpcode)instruction->opcode;
-    if (opcode > APHELION_OP_NATIVE_CALL ||
+    if (opcode > APHELION_OP_SET_FIELD ||
         opcode == APHELION_OP_OUTPUT || opcode == APHELION_OP_BREAK ||
         opcode == APHELION_OP_SKIP) {
         set_error(error, error_size, "unsupported opcode %u in function '%s'",
@@ -697,6 +700,42 @@ static bool validate_instruction(const AphelionBytecode *bytecode,
             return false;
         }
         break;
+    case APHELION_OP_ASSEMBLE:
+        if (instruction->operand < 0 ||
+            (size_t)instruction->operand >= bytecode->constant_count ||
+            instruction->operand2 <= 0) {
+            set_error(error, error_size, "invalid ASSEMBLE operand");
+            return false;
+        }
+        {
+            AphelionValue value = bytecode->constants[instruction->operand];
+            if (value.type != APHELION_VALUE_TEXT || value.as.text == NULL ||
+                value.as.text->length == 0u ||
+                memchr(value.as.text->bytes, '\0', value.as.text->length) != NULL) {
+                set_error(error, error_size,
+                          "ASSEMBLE type name must be nonempty NUL-free text");
+                return false;
+            }
+        }
+        break;
+    case APHELION_OP_GET_FIELD:
+    case APHELION_OP_SET_FIELD:
+        if (instruction->operand < 0 ||
+            (size_t)instruction->operand >= bytecode->constant_count) {
+            set_error(error, error_size, "field name constant is out of range");
+            return false;
+        }
+        {
+            AphelionValue value = bytecode->constants[instruction->operand];
+            if (value.type != APHELION_VALUE_TEXT || value.as.text == NULL ||
+                value.as.text->length == 0u ||
+                memchr(value.as.text->bytes, '\0', value.as.text->length) != NULL) {
+                set_error(error, error_size,
+                          "field name must be nonempty NUL-free text");
+                return false;
+            }
+        }
+        break;
     case APHELION_OP_HALT:
     case APHELION_OP_HOLLOW:
     case APHELION_OP_SILENT:
@@ -737,7 +776,7 @@ static bool validate_instruction(const AphelionBytecode *bytecode,
         return false;
     }
     if (opcode != APHELION_OP_LIST && opcode != APHELION_OP_NATIVE_CALL &&
-        instruction->operand2 != 0) {
+        opcode != APHELION_OP_ASSEMBLE && instruction->operand2 != 0) {
         set_error(error, error_size, "unexpected second operand for %s",
                   aphelion_opcode_name(opcode));
         return false;

@@ -9,9 +9,9 @@ archive extraction operation or writes files to disk.
 Examples::
 
     python tools/verify_release_archive.py windows \
-        --archive dist/aphelion-0.1.0-windows.zip --version 0.1.0
+        --archive dist/aphelion-0.2.0-windows.zip --version 0.2.0
     python tools/verify_release_archive.py linux \
-        --archive dist/aphelion-0.1.0-linux.tar.gz --version 0.1.0
+        --archive dist/aphelion-0.2.0-linux.tar.gz --version 0.2.0
 """
 
 from __future__ import annotations
@@ -344,7 +344,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("mode", choices=("windows", "linux"), help="archive format and release platform")
     parser.add_argument("--archive", required=True, type=Path, help="ZIP or tar.gz archive to validate")
-    parser.add_argument("--version", required=True, help="release version, for example 0.1.0")
+    parser.add_argument("--version", required=True, help="release version, for example 0.2.0")
     return parser
 
 

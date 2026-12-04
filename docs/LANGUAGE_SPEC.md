@@ -1,4 +1,4 @@
-# Aphelion language specification (0.1)
+# Aphelion language specification (0.2)
 
 This document describes the language that is implemented by this repository.
 Words in the **planned** section are not accepted by the current compiler.
@@ -209,7 +209,8 @@ evaluation and real VM instructions:
   is 3. Empty text has length zero; a list returns its element count.
   Other types/arity are static errors.
 - `kind(value) -> text` takes exactly one argument. Stable names are `whole`,
-  `decimal`, `signal`, `text`, `glyph`, `hollow`, `silent`, and `list`. For example,
+  `decimal`, `signal`, `text`, `glyph`, `hollow`, `silent`, `list`, and `record`.
+  For example,
   `kind(hollow)` is `"hollow"`; `kind(reveal(1))` prints 1 then returns
   `"silent"`. VM function values use `"function"`, although bare function
   values are not source-level first-class values. Uninitialized slots cannot
@@ -256,6 +257,66 @@ use bracketed comma-separated output with quoted, escaped text elements.
 Reference-counted list storage retains element values through function returns,
 rebindings, and nested scopes and releases them on normal/error cleanup.
 See `COLLECTIONS_DESIGN.md` and `../examples/collections.agne`.
+
+## Records
+
+```agne
+record Point {
+    x: whole
+    y: whole
+}
+
+record Segment {
+    start: Point
+    end: Point
+    label: text
+}
+
+shift point = assemble Point { x: 1, y: 2 }
+shift segment = assemble Segment {
+    start: point
+    end: assemble Point { x: 3, y: 4 }
+    label: "diag"
+}
+reveal(segment.start.x)
+segment.start.x = 10
+reveal(point.x)          // unchanged: record values are copied on assignment
+```
+
+`record` and `assemble` are contextual words, not reserved keywords. A record
+declaration is only recognized at top level when `record` is followed by a name
+and a `{` block; elsewhere both words remain usable as ordinary identifiers.
+`assemble Type { field: value, ... }` constructs a value of that record type.
+Every declared field must be provided exactly once; unknown, duplicate, and
+missing fields are semantic errors. Field order in the construction expression
+does not need to match the declaration. The runtime stores and prints fields in
+construction order, while field access and structural equality are by field
+name, so `assemble Point { y: 2, x: 1 }` and `assemble Point { x: 1, y: 2 }`
+compare equal and print in their respective construction orders.
+
+Field types may be primitives, typed lists, or other named records. A record
+type must declare at least one field and may not contain itself directly or
+through another record. Record types share one namespace with each other and
+may not be redeclared. Lists remain scalar-only, so a record cannot appear as a
+list element; records can contain list fields.
+
+Record construction and field access are expressions. `value.field` has the
+declared field type, and nested access such as `segment.start.x` is checked
+left to right. Membership is enforced before bytecode is generated. Records
+compare structurally with `==`/`!=` when both sides have the same declared
+record type; ordered comparisons and arithmetic are invalid. `kind(record)`
+returns `"record"` and `reveal`/`to_text` use `Type { field: value, ... }`
+formatting.
+
+Record storage is reference-counted and immutable. A field assignment through
+a `shift` binding produces a new record value (copy-on-write), so aliases keep
+their previous contents. `forge` and `anchor` bindings cannot have their fields
+assigned. Assignment expressions return the new record value. Nested field
+assignment (`segment.start.x = 10`) copies every record along the path and
+leaves unrelated aliases unchanged. Record values are released through normal
+and error cleanup like text and list storage; there is no cycle collector and
+recursive record types are rejected, so cycles cannot be created through the
+language.
 
 ## Traversal
 
@@ -330,9 +391,10 @@ rather than buffered as multiline input. Lines are bounded to 64 KiB, and errors
 recover for the next line while retaining final failure status. Imports remain
 file-only in this REPL. See `REPL.md` for exact input/terminal behavior.
 
-There are no nested/mutable collections, member access, records, closures,
-default parameters, user-defined generic types, or persistent/multiline REPL
-state. Module root protection is not an OS sandbox against concurrent
+There are no nested/mutable collections, closures, default parameters,
+user-defined generic types, record inheritance, methods, recursive record
+types, lists of records, or persistent/multiline REPL state. Member access is
+limited to native-module calls and record fields. Module root protection is not an OS sandbox against concurrent
 filesystem races.
 
 Raw NUL source bytes are rejected, but `\0` and `\x00` in text literals are

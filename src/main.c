@@ -33,6 +33,7 @@ static void print_usage(FILE *out) {
     (void)fputs(
         "Usage:\n"
         "  aphelion run file.agne\n"
+        "  aphelion run --instruction-limit N file.agne\n"
         "  aphelion check file.agne\n"
         "  aphelion compile file.agne\n"
         "  aphelion tokens file.agne\n"
@@ -258,6 +259,7 @@ static const char *expr_kind_name(AstExprKind kind) {
     case AST_EXPR_LIST: return "list";
     case AST_EXPR_INDEX: return "index";
     case AST_EXPR_MEMBER: return "member";
+    case AST_EXPR_ASSEMBLE: return "assemble";
     default: return "expression";
     }
 }
@@ -365,9 +367,23 @@ static void print_expr(const AstExpr *expression, size_t depth) {
         }
     } else if (expression->kind == AST_EXPR_LIST) {
         (void)fprintf(stdout, " (%zu elements)", expression->as.list.element_count);
+    } else if (expression->kind == AST_EXPR_ASSEMBLE) {
+        (void)fprintf(stdout, " %s (%zu fields)",
+                      expression->as.assemble.record_name != NULL
+                          ? expression->as.assemble.record_name : "<unnamed>",
+                      expression->as.assemble.field_count);
     }
     (void)fputc('\n', stdout);
     switch (expression->kind) {
+    case AST_EXPR_ASSEMBLE:
+        for (i = 0u; i < expression->as.assemble.field_count; ++i) {
+            print_indent(depth + 1u);
+            (void)fprintf(stdout, "%s\n",
+                          expression->as.assemble.field_names[i] != NULL
+                              ? expression->as.assemble.field_names[i] : "<unnamed>");
+            print_expr(expression->as.assemble.values[i], depth + 2u);
+        }
+        break;
     case AST_EXPR_LIST:
         for (i = 0u; i < expression->as.list.element_count; ++i)
             print_expr(expression->as.list.elements[i], depth + 1u);
@@ -434,6 +450,20 @@ static int command_ast(const char *path, const char *source) {
             (void)fprintf(stdout, ") -> %s\n",
                           type_kind_name(item->as.function->return_type.kind));
             print_block(item->as.function->body, 2u);
+        } else if (item->kind == AST_TOP_RECORD && item->as.record != NULL) {
+            size_t f;
+            print_indent(1u);
+            (void)fprintf(stdout, "record %s (%zu fields)\n",
+                          item->as.record->name != NULL
+                              ? item->as.record->name : "<unnamed>",
+                          item->as.record->field_count);
+            for (f = 0u; f < item->as.record->field_count; ++f) {
+                print_indent(2u);
+                (void)fprintf(stdout, "%s: %s\n",
+                              item->as.record->fields[f].name != NULL
+                                  ? item->as.record->fields[f].name : "<unnamed>",
+                              type_kind_name(item->as.record->fields[f].type.kind));
+            }
         } else {
             AstStmt *statement = item->as.statement;
             AstBlock fake_block;
@@ -450,7 +480,8 @@ static int command_ast(const char *path, const char *source) {
     return 0;
 }
 
-static int command_source(const char *command, const char *path) {
+static int command_source(const char *command, const char *path,
+                          uint64_t instruction_limit) {
     char *source = NULL;
     size_t source_length = 0u;
     AphelionBytecode bytecode;
@@ -488,6 +519,9 @@ static int command_source(const char *command, const char *path) {
                 AphelionVM vm;
                 const AphelionRuntimeError *error;
                 aphelion_vm_init(&vm);
+                if (instruction_limit != 0u) {
+                    aphelion_vm_set_instruction_limit(&vm, instruction_limit);
+                }
                 result = aphelion_vm_run(&vm, &bytecode) ? 0 : 1;
                 error = aphelion_vm_error(&vm);
                 if (result != 0 && error != NULL) {
@@ -748,7 +782,21 @@ static int cli_main(int argc, char **argv) {
                       strcmp(argv[1], "compile") == 0 ||
                       strcmp(argv[1], "tokens") == 0 ||
                       strcmp(argv[1], "ast") == 0)) {
-        return command_source(argv[1], argv[2]);
+        return command_source(argv[1], argv[2], 0u);
+    }
+    if (argc == 5 && strcmp(argv[1], "run") == 0 &&
+        strcmp(argv[2], "--instruction-limit") == 0) {
+        char *end = NULL;
+        unsigned long long parsed;
+        errno = 0;
+        parsed = strtoull(argv[3], &end, 10);
+        if (errno != 0 || end == argv[3] || *end != '\0' || parsed == 0u) {
+            (void)fprintf(stderr,
+                          "aphelion: invalid instruction limit '%s' (expected a positive integer)\n",
+                          argv[3]);
+            return 2;
+        }
+        return command_source("run", argv[4], (uint64_t)parsed);
     }
     if (argc == 3 && strcmp(argv[1], "disasm") == 0) {
         if (!has_extension(argv[2], ".apb")) {

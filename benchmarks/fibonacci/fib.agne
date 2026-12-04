@@ -1,0 +1,10 @@
+// Recursive Fibonacci benchmark.  Run through the benchmark script so the
+// VM instruction limit is raised above its defensive 10,000,000 default.
+orbit fib(n: whole) -> whole {
+    when n < 2 {
+        yield n
+    }
+    yield fib(n - 1) + fib(n - 2)
+}
+
+reveal(fib(35))

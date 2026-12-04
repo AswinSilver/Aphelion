@@ -1,253 +1,353 @@
 # Aphelion
 
 Aphelion is a small, statically typed programming language implemented from
-scratch in C11.  Aphelion source files use the `.agne` extension and are
-compiled to a custom stack-based bytecode before they execute in the Aphelion
-virtual machine.
+scratch in C11. Source files use the `.agne` extension and are compiled to a
+custom stack-based bytecode before executing in the Aphelion virtual machine.
 
-The project is intentionally a real compiler pipeline, not a wrapper around
-another language:
+The project is a real compiler pipeline, not a wrapper around another language:
 
 ```text
 .agne source -> lexer -> AST parser -> semantic checker -> bytecode compiler
-             -> .apb bytecode / stack VM
+             -> .apb bytecode -> stack VM
 ```
 
-## Current release
+![Aphelion CLI demo: version, a Records program, compile/disasm, and the REPL](assets/aphelion-demo.gif)
 
-The checked-in release identity is `include/aphelion/version.h`. Version
-`0.1.0` implements the following core. Start with
-[`docs/QUICKSTART.md`](docs/QUICKSTART.md) for platform-specific setup and
-[`docs/RELIABILITY.md`](docs/RELIABILITY.md) for this stage's safety contract.
+The animation is rendered from the actual stdout of the checked-in programs in
+this repository. It is not fabricated output.
 
-- UTF-8 source input with line and column diagnostics.
-- A hand-written C lexer with single-line and multiline comments.
-- A hand-written recursive-descent parser and explicit AST.
-- Inferred and explicitly annotated primitive value types: `whole`, `decimal`,
-  `signal`, `text`, `glyph`; `silent` is a function-return type only.
-- Immutable `forge` bindings, mutable `shift` bindings, and constant-expression
-  `anchor` bindings (structurally checked; compile-time folding is deferred).
+## Why another language?
+
+Aphelion explores what a complete, readable language toolchain looks like when
+every stage is written and documented in one C codebase: a hand-written lexer
+and parser, an explicit AST and semantic pass, a portable bytecode format, and a
+bounded interpreter. It is intentionally small enough to read end to end and
+strict enough to reject malformed programs and hostile bytecode.
+
+The design goals are:
+
+- **Explicit semantics.** Types are inferred or annotated, checked before
+  execution, and enforced again in the VM where it matters.
+- **Bounded execution.** Parser depth, file sizes, call depth, stack usage, and
+  instruction counts have controlled limits instead of crashing.
+- **Portable bytecode.** `.apb` files are versioned, little-endian, validated
+  before execution, and inspectable with `disasm`.
+- **Predictable memory.** Runtime storage is reference counted and immutable
+  where shared; there is no tracing garbage collector.
+- **Honest scope.** Unsupported features are documented as unsupported rather
+  than accepted as fake syntax.
+
+## Features
+
+**Language**
+
+- `whole`, `decimal`, `signal`, `text`, and `glyph` values; `silent` as a
+  function-return type.
+- `forge` immutable bindings, `shift` mutable bindings, and `anchor`
+  constant-expression bindings.
 - `orbit` functions with typed parameters, typed returns, recursion, local
   variables, and `yield`.
 - `when`/`otherwise`, `cycle`, `escape`, and `skip` control flow.
 - Arithmetic, comparisons, short-circuit `and`/`or`, unary `not`, assignment,
   compound assignment, calls, strings, glyphs, `bright`, `dim`, and `hollow`.
-- Numeric, lexicographic byte-oriented text, and glyph ordering comparisons;
-  equality remains length-aware for embedded-NUL text.
-- The `reveal(value)` output builtin.
-- The `receive()` input builtin, which reads one line from standard input and
-  returns text without its line ending.  EOF produces empty text.
-- The `to_text(value)` conversion builtin.
-- `to_whole(value)` and `to_decimal(value)` for checked numeric/text
-  conversions.
-- `length(text)` for byte lengths, `kind(value)` for stable type names, and
-  `assert(signal, message?)` for checked runtime assertions.
-- Immutable homogeneous primitive lists with `[whole]`-style types, checked
-  indexing, element-count `length`, sequence equality, and owned text elements.
-- `traverse item in list` iteration with loop-local immutable bindings, snapshot
-  semantics, nested loops, `escape`, and advancing `skip`.
-- Root-relative `summon "lib/math"` source modules with checked canonical paths,
-  cycle detection, once-only initialization, and self-contained bytecode.
-- Compiled-in native modules: `summon acsl` imports the Aphelion Cryptography
-  Security Library (SHA-2/SHA-3, HMAC, AES-256-GCM, ChaCha20-Poly1305,
-  CSPRNG, Argon2id, PBKDF2).  See [`docs/ACSL.md`](docs/ACSL.md).
-- A real one-line, fresh-scope `repl` with compiler-driven expression echo,
-  bounded input, error recovery, terminal prompts, and clean EOF/quit behavior.
-- A practical builtin example combining `receive`, checked conversions,
-  `reveal`, `length`, `kind`, `assert`, functions, conditions, and a loop.
-- Custom bytecode with a portable little-endian `.apb` file format.
-- A bounded stack VM with tagged runtime values and reference-counted text.
-- Bounded parser recursion, exact whole arithmetic/comparisons, actual numeric
-  widening, and controlled failures for uninitialized values and VM exhaustion.
-- CLI commands for running, checking, compiling, token inspection, AST
-  inspection, disassembly, help, and version reporting.
+- Immutable homogeneous primitive lists with typed annotations such as
+  `[whole]`, checked indexing, and `traverse item in list` iteration.
+- **Records**: named, typed field sets with nested construction, field access,
+  nested assignment, structural equality, and copy-on-write semantics.
+- Root-relative source modules via `summon "lib/math"` with canonical path
+  checks and cycle detection.
+- Builtins: `reveal`, `receive`, `to_text`, `to_whole`, `to_decimal`, `length`,
+  `kind`, and `assert`.
 
-Nested/mutable collections, persistent/multiline REPL state, records, and a garbage collector
-are deliberately not part of this release.
-They are listed as future work rather than being accepted as fake syntax.
+**Toolchain**
 
-## Building
+- UTF-8 source input with line and column diagnostics.
+- Bounded parser recursion and depth limits.
+- A portable `.apb` bytecode format with validation and disassembly.
+- A stack VM with tagged values, reference-counted text/lists/records, and
+  controlled failure modes.
+- One-line, fresh-scope `repl` with compiler-driven expression echo.
+- Commands for `run`, `check`, `compile`, `tokens`, `ast`, `disasm`, `repl`,
+  `--version`, and `--help`.
 
-### GCC / MinGW
+**Native modules**
 
-Builds need a C11 compiler, its platform SDK/C runtime, and OpenSSL 3.0 or
-newer development files (headers plus `libcrypto`); Argon2 is vendored under
-`third_party/argon2`.  From the project root in Git Bash/MSYS2 or a POSIX shell:
+- `summon acsl` — a typed native binding over OpenSSL `libcrypto` (plus
+  vendored Argon2) for hashing, HMAC, AES-256-GCM, ChaCha20-Poly1305, CSPRNG,
+  Argon2id, and PBKDF2. See [`docs/ACSL.md`](docs/ACSL.md).
+- `summon ansl` — IP/CIDR utilities, DNS lookups, bounded TCP checks, TLS
+  inspection, and HTTP security-header inspection, built on the platform
+  resolver and OpenSSL `libssl`. See [`docs/ANSL.md`](docs/ANSL.md).
+
+Both native modules are compiled-in; no code or library is loaded at runtime.
+
+## Platforms
+
+| Platform | Status |
+| --- | --- |
+| Windows x64 | Supported release target (UCRT64/MinGW toolchain). |
+| Linux x64 (glibc 2.35+) | Supported release target. |
+| Windows i686 | Builds locally for development; not a release target. |
+| macOS / other | Not supported. |
+
+The release binaries link OpenSSL dynamically. Windows packages ship the
+matching `libssl-<major>-x64.dll` and `libcrypto-<major>-x64.dll`; Linux uses the
+distribution's `libssl.so.3` and `libcrypto.so.3`. See
+[`docs/RELEASE.md`](docs/RELEASE.md) and [`docs/QUICKSTART.md`](docs/QUICKSTART.md).
+
+## Installation
+
+Build from source with a C11 compiler and OpenSSL 3.0+ development files:
 
 ```sh
-gcc -std=c11 -Wall -Wextra -Wpedantic -Werror \
-    -Iinclude -Ithird_party/argon2/include src/*.c -lcrypto -o aphelion.exe
+git clone https://github.com/AswinSilver/Aphelion.git
+cd Aphelion
+make CFLAGS=-O2 build
+make test
 ```
 
-PowerShell should expand the source list explicitly:
+On Windows with MinGW, use `mingw32-make`, and set `OPENSSL_CFLAGS` /
+`OPENSSL_LIBS` if OpenSSL is not on the default search path:
 
 ```powershell
-gcc -std=c11 -Wall -Wextra -Wpedantic -Werror -Iinclude -Ithird_party/argon2/include (Get-ChildItem src/*.c).FullName -lcrypto -o aphelion.exe
+mingw32-make OS=Windows_NT CC=gcc PYTHON=python `
+  OPENSSL_CFLAGS=-IC:/mingw32/opt/include `
+  OPENSSL_LIBS="-LC:/mingw32/opt/lib -lssl -lcrypto" build
 ```
 
-On Linux the same command can produce `aphelion` instead of `aphelion.exe`.
-Native Windows builds use guarded Windows APIs for UTF-8
-filenames. Before distributing a Windows binary, inspect and supply any
-toolchain runtime DLLs as described in `docs/RELEASE_GATE.md`; native does not
-mean standalone.  A Windows package must also ship the matching
-`libcrypto-<major>-x64.dll` (MSYS2 currently provides `libcrypto-4-x64.dll`); on
-Linux the distribution's `libcrypto.so.3` is used.  See `docs/ACSL.md` for
-the crypto runtime requirements.
+A direct compiler invocation also works; see `docs/QUICKSTART.md`. CMake is
+supported for both platforms. Packaged releases are produced by the workflow in
+`docs/RELEASE.md`; no prebuilt binary is claimed here.
 
-The repository also contains a GNU-make `Makefile` and a
-`CMakeLists.txt` for environments with CMake.  Both expect OpenSSL 3.0 or newer
-in the toolchain's default search path (override with `OPENSSL_CFLAGS`/`OPENSSL_LIBS`
-for Make or `OpenSSL_ROOT_DIR` for CMake) and compile the vendored Argon2
-source.
+## A first program
 
-On Linux, use `make` for the commands below. On Windows, follow the native
-MinGW/UCRT64 instructions in `docs/RELEASE_GATE.md` and use `mingw32-make`.
+```agne
+record Point {
+    x: whole
+    y: whole
+}
+
+record Segment {
+    start: Point
+    end: Point
+    label: text
+}
+
+orbit midpoint(segment: Segment) -> Point {
+    yield assemble Point {
+        x: (segment.start.x + segment.end.x) / 2
+        y: (segment.start.y + segment.end.y) / 2
+    }
+}
+
+shift segment = assemble Segment {
+    start: assemble Point { x: 0, y: 0 }
+    end: assemble Point { x: 10, y: 4 }
+    label: "diagonal"
+}
+
+reveal(midpoint(segment))
+segment.end.x = 20
+reveal(segment.end.x)
+reveal(kind(segment))
+```
+
+```
+Point { x: 5, y: 2 }
+20
+record
+```
+
+`record` and `assemble` are contextual words, not reserved keywords, so existing
+programs that use those names keep working. Field values are copied on
+assignment, and `forge`/`anchor` bindings cannot have their fields assigned.
+Records may not be recursive and lists remain scalar-only, so cycles cannot be
+created from source.
+
+## Command line
+
+```text
+aphelion run file.agne                     compile and execute source
+aphelion run --instruction-limit N file.agne
+aphelion check file.agne                   parse and type-check only
+aphelion compile file.agne                 write file.apb beside the source
+aphelion tokens file.agne                  print lexer tokens and locations
+aphelion ast file.agne                     print the parsed AST
+aphelion disasm file.apb                   print bytecode instructions
+aphelion repl                              one-line, fresh-scope REPL
+aphelion --version                         print the compiler version
+aphelion --help                            print command help
+```
+
+The VM has a defensive default limit of 10,000,000 executed instructions. Use
+`--instruction-limit N` for deliberately long-running workloads; exhausting the
+limit is a controlled runtime error, not a crash. See [`docs/CLI.md`](docs/CLI.md).
+
+## Architecture
+
+```text
+        .agne source
+             |
+        +----v-----+     +----------+     +-----------+     +----------+
+        |  lexer   | --> |  parser  | --> | semantic  | --> | compiler |
+        +----------+     +----------+     +-----------+     +----+-----+
+                                                                 |
+                                            +--------------------+--------------------+
+                                            |                                         |
+                                     in-memory bytecode                       .apb writer/reader
+                                            |                                         |
+                                     +------v------+                           +------v------+
+                                     | stack VM    | <------------------------ | validated   |
+                                     | (bounded)   |                           | bytecode    |
+                                     +------+------+                           +-------------+
+                                            |
+                              +-------------+-------------+
+                              |                           |
+                        built-in runtime            native registry
+                        (text/list/record)          (acsl, ansl)
+```
+
+Module loading parses imported sources independently, checks canonical paths and
+cycles, and links them into one self-contained program before bytecode
+generation. The VM never evaluates source text or loads code at runtime.
+
+See [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) for module boundaries and
+ownership rules.
+
+## Benchmarks
+
+The repository includes a reproducible recursive `fib(35)` benchmark comparing
+Aphelion, CPython, and Lua. Each language runs the same naive recursion in a
+fresh process, one warm-up plus five measured runs, medians reported.
+
+Measured on Windows 10 / AMD64, GCC 16.1.0 (i686 MinGW) at `-O2`:
+
+| Language | Median | Min | Max | Relative |
+| --- | ---: | ---: | ---: | ---: |
+| Lua 5.4.6 | 0.565 s | 0.554 s | 0.581 s | 1.00x |
+| CPython 3.11.9 | 1.337 s | 1.296 s | 1.363 s | 2.37x |
+| Aphelion 0.2.0 | 9.866 s | 9.509 s | 10.091 s | 17.46x |
+
+**Aphelion is slower than both Python and Lua on this workload.** That is the
+honest result: a tagged-union stack interpreter with no JIT or inline caching is
+not competitive with mature runtimes on call-heavy integer recursion. The
+benchmark does show that Aphelion executes ~30 million recursive calls with
+correct results and bounded memory. Sources, the runner, raw samples, and the
+full methodology are in [`benchmarks/README.md`](benchmarks/README.md).
+
+## Memory management
+
+Aphelion does **not** have a tracing garbage collector. Runtime storage uses
+explicit ownership and reference counting:
+
+- Scalars are copied by value and own no heap storage.
+- `text`, typed lists, and records are reference counted. Copies retain, the
+  last release frees.
+- Lists and records are immutable; mutation is copy-on-write, so aliases never
+  observe a change.
+- Recursive record types and lists of records are rejected, so cycles cannot be
+  constructed from Aphelion source.
+- Reference counts are not atomic; a VM must not be run from multiple threads.
+
+The full design, ownership rules, error-path cleanup, and the audit performed
+for this release are in [`docs/MEMORY.md`](docs/MEMORY.md). Passing the test
+suite is evidence about tested paths, not a formal proof of memory safety.
+
+## ACSL and ANSL
+
+ACSL and ANSL are **native bindings**, not independent cryptography or
+networking implementations.
+
+- **ACSL** owns a typed function surface, argument/length validation, byte-buffer
+  conversion, bounded allocation, error translation, and cleanup. The
+  cryptographic algorithms come from OpenSSL `libcrypto` and the vendored
+  upstream Argon2 source. `libssl` belongs to ANSL/TLS, not ACSL's operations.
+- **ANSL** owns host/port/CIDR/path validation, bounded timeouts, HTTP parsing,
+  report formatting, and error translation. DNS and TLS come from the platform
+  resolver and OpenSSL `libssl`.
+
+Passing the ACSL/ANSL tests is **not** an independent security audit, formal
+verification, or proof that a deployment is secure. See
+[`docs/ACSL.md`](docs/ACSL.md) and [`docs/ANSL.md`](docs/ANSL.md) for the exact
+scope, limits, and security notes.
+
+## Building from source
+
+Requirements: a C11 compiler, Python 3.10+ and pytest for the test suite, and
+OpenSSL 3.0+ development files. Argon2 is vendored under `third_party/argon2`.
 
 ```sh
 make build
 make test
-make sanitize   # requires ASan/UBSan runtime support
+make sanitize      # requires ASan/UBSan runtime support
 make clean
+```
+
+CMake:
+
+```sh
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON
 cmake --build build --config Release --parallel
 ctest --test-dir build -C Release --output-on-failure --no-tests=error
 ```
 
-## Running a program
-
-```powershell
-.\aphelion.exe run examples/factorial.agne
-```
-
-For a complete input/conversion example:
-
-```powershell
-"Ada`n7`n2.5`n" | .\aphelion.exe run examples/builtins_practical.agne
-```
-
-It prints `Hello Ada`, `3`, `whole`, `7 items`, `5`, and `7` on separate lines.
-
-The source command is deliberately explicit:
-
-```text
-aphelion run file.agne       compile and execute source
-aphelion check file.agne     parse and type-check without executing
-aphelion compile file.agne   write file.apb beside the source
-aphelion tokens file.agne    print lexer tokens and locations
-aphelion ast file.agne       print the parsed AST
-aphelion disasm file.apb     print bytecode instructions
-aphelion repl                one-line, fresh-scope interactive compiler/VM
-aphelion --version           print the compiler version
-aphelion --help              print command help
-```
-
-`compile` replaces the final `.agne` suffix with `.apb`.  The bytecode reader
-checks the magic identifier, version, section counts, value encodings, and
-entry function before accepting a file.
-
-## A first program
-
-```agne
-anchor LIMIT = 3
-shift count: whole = 0
-
-orbit twice(value: whole) -> whole {
-    yield value * 2
-}
-
-cycle count < LIMIT {
-    reveal(twice(count))
-    count += 1
-}
-```
-
-`when` and `cycle` accept either the example-style condition or a parenthesized
-condition.  Both of these are valid:
-
-```agne
-when count >= 2 { reveal("ready") }
-when (count >= 2) { reveal("ready") }
-```
-
-Statements may end with a semicolon or a newline.  A newline is not emitted
-inside a string and does not split an incomplete expression.
-
-## Diagnostics and safety
-
-Diagnostics use `file:line:column: message` and are produced for lexical,
-syntax, semantic, bytecode, and runtime failures.  The VM rejects stack and
-call-depth exhaustion, division by zero, invalid operands, invalid jumps,
-unknown opcodes, and malformed calls.  Aphelion source is never passed to
-`system`, PowerShell, or another host shell.
-
-Text objects are reference counted.  AST strings, bytecode strings, VM values,
-and compiler allocations have separate ownership rules documented in their
-headers.  The implementation uses bounded file loading and checks allocation
-and arithmetic sizes before growing arrays.
+`OPENSSL_CFLAGS`/`OPENSSL_LIBS` (Make) and `OpenSSL_ROOT_DIR` (CMake) override
+OpenSSL discovery. Native Windows builds also link `-lws2_32 -lshell32`; Linux
+links `-lm -pthread`.
 
 ## Testing
 
-The integration suite is written with pytest.  It builds all `src/*.c` files
-with warnings as errors and tests the public CLI, lexer output, parsing and
-type checking, control flow, recursion, strings, runtime errors, bytecode
-serialization, and disassembly:
-
-```powershell
+```sh
 python -m pip install pytest
 python -m pytest -q
 ```
 
-The test suite requires Python 3.10+, a `gcc` executable on `PATH`, and OpenSSL
-3.x development files.  The direct GCC command above is the authoritative build
-check when pytest is unavailable.  `CC` and `APHELION_TEST_CFLAGS` configure
-test-driver builds; `APHELION_TEST_EXECUTABLE` tests a specified prebuilt binary;
-`APHELION_OPENSSL_ROOT`, `APHELION_CRYPTO_CFLAGS`, and `APHELION_CRYPTO_LIBS`
-override OpenSSL discovery for the C-driver fixtures.  Tests include
-deterministic source/bytecode fuzzing, injected allocation failures across the C
-pipeline/loader, hostile VM streams, bytecode read/write/execute round-trips, and
-the ACSL cryptography suite in `tests/test_acsl.py`.
-CI configures strict Windows MinGW and Linux jobs plus Linux sanitizers; remote
-CI success is not implied by the presence of the workflow.
+The suite builds all `src/*.c` files with warnings as errors and tests the
+public CLI, lexer/parser/semantic/bytecode pipeline, runtime behavior, records,
+modules, ACSL, ANSL, malformed bytecode, injected allocation failures, and
+bounded fuzzing. ANSL network tests use loopback servers and committed TLS
+fixtures, so they do not require internet access.
 
 ```sh
 python tools/fuzz_harness.py source --executable ./aphelion --cases 500 --seed 2026
 python tools/fuzz_harness.py bytecode --executable ./aphelion --cases 500 --seed 2026
 ```
 
-Fuzzing checks bounded finite corpora, not exhaustive safety. Sanitizer test
-commands and the local PIE startup workaround are in `docs/QUICKSTART.md`.
+Fuzzing checks bounded finite corpora, not exhaustive safety. The authoritative
+Linux and sanitizer gates run in CI; local environment gaps are documented in
+`DEVELOPMENT_STATUS.md`.
 
 ## Documentation
 
 - [`docs/LANGUAGE_SPEC.md`](docs/LANGUAGE_SPEC.md): implemented semantics and
-  vocabulary.
+  vocabulary, including Records.
 - [`docs/GRAMMAR.md`](docs/GRAMMAR.md): lexical and syntactic grammar.
 - [`docs/BYTECODE.md`](docs/BYTECODE.md): instruction set and `.apb` layout.
-- [`docs/CLI.md`](docs/CLI.md): command behavior and exit statuses.
+- [`docs/MEMORY.md`](docs/MEMORY.md): reference-counted memory design and audit.
 - [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md): module boundaries and
-  ownership rules.
-- [`docs/QUICKSTART.md`](docs/QUICKSTART.md): install, build, run, and troubleshoot.
-- [`docs/RELIABILITY.md`](docs/RELIABILITY.md): semantics, limits, and safety scope.
-- [`docs/RELEASE_GATE.md`](docs/RELEASE_GATE.md): native builds and actual CI run instructions.
-- [`docs/RELEASE.md`](docs/RELEASE.md): reviewed Windows/Linux binary packages,
-  installation, runtime dependencies, and the manual packaging workflow.
-- [`docs/COLLECTIONS_DESIGN.md`](docs/COLLECTIONS_DESIGN.md): immutable list types and ownership.
-- [`docs/MODULES_DESIGN.md`](docs/MODULES_DESIGN.md): canonical module loading and linking.
-- [`docs/REPL.md`](docs/REPL.md): interactive behavior, examples, and state/input limits.
-- [`docs/ACSL.md`](docs/ACSL.md): cryptography module reference, envelope format,
-  build/runtime dependencies, and security notes.
-- [`DEVELOPMENT_STATUS.md`](DEVELOPMENT_STATUS.md): verified checks, design
-  decisions, and the next implementation boundary.
+  ownership.
+- [`docs/CLI.md`](docs/CLI.md): command behavior and exit statuses.
+- [`docs/QUICKSTART.md`](docs/QUICKSTART.md): install, build, run, troubleshoot.
+- [`docs/RELIABILITY.md`](docs/RELIABILITY.md): semantics, limits, safety scope.
+- [`docs/RELEASE.md`](docs/RELEASE.md) and
+  [`docs/RELEASE_GATE.md`](docs/RELEASE_GATE.md): packaging and CI gates.
+- [`docs/COLLECTIONS_DESIGN.md`](docs/COLLECTIONS_DESIGN.md): immutable lists.
+- [`docs/MODULES_DESIGN.md`](docs/MODULES_DESIGN.md): module loading/linking.
+- [`docs/REPL.md`](docs/REPL.md): interactive behavior and limits.
+- [`benchmarks/README.md`](benchmarks/README.md): benchmark methodology.
+- [`DEVELOPMENT_STATUS.md`](DEVELOPMENT_STATUS.md): verified checks and known
+  environment gaps.
+
+## Contributing
+
+Keep changes consistent with the existing pipeline: a language change normally
+touches the lexer, parser/AST, semantic checker, compiler, bytecode validation,
+VM, disassembly, tests, and docs together. Run the full suite before proposing a
+change. Do not weaken warnings-as-errors, remove tests to make a change pass, or
+claim a platform/sanitizer result that was not actually run. See
+`docs/ARCHITECTURE.md` and `DEVELOPMENT_STATUS.md` first.
 
 ## License
 
 Aphelion is distributed under the MIT License. See [`LICENSE`](LICENSE) for the
-complete license text.
-
-## Roadmap
-
-The next safe increments are persistent/multiline REPL design, richer conversion
-and collection APIs, broader platform/fuzz coverage, and eventually a tracing or
-generational garbage collector if the runtime grows beyond reference-counted
-text and acyclic primitive lists. Each feature should be added with lexer,
-parser, semantic, compiler, VM, integration, and documentation changes together.
+complete text.

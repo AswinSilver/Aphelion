@@ -19,6 +19,11 @@ EXAMPLES = {
     "hello.agne": "Welcome Aswin\nFinal score: 100\n",
     "factorial.agne": "120\n",
     "control_flow.agne": "1\n2\n4\n5\n6\n7\n",
+    "ansl_demo.agne": (
+        "bright\ndim\n6\nprivate\n2001:db8::1\n"
+        "network: 192.168.1.0\nbroadcast: 192.168.1.255\nusable: 254\n"
+        "10.0.0.0\n255.0.0.0\nrange: inside\n"
+    ),
 }
 
 
@@ -118,6 +123,22 @@ def smoke(executable: Path, expected_version: str | None = None) -> int:
         runner.run("compile", str(crypto), stdout=f"{crypto_bytecode}\n")
         runner.run("disasm", str(crypto_bytecode), contains=("NATIVE_CALL",))
 
+        # ANSL is also compiled in: exercise the offline IP utilities and the
+        # report helper so packaging catches a missing module or dependency.
+        network = directory / "network.agne"
+        network.write_text(
+            'summon ansl\n'
+            'reveal(ansl.ip_class("127.0.0.1"))\n'
+            'forge report = ansl.cidr_info("10.0.0.0/8")\n'
+            'reveal(ansl.report_field(report, "addresses"))\n'
+            'reveal(ansl.ip_in_range("10.1.2.3", "10.0.0.0/8"))\n',
+            encoding="utf-8",
+        )
+        runner.run("run", str(network), stdout="loopback\n16777214\nbright\n")
+        network_bytecode = network.with_suffix(".apb")
+        runner.run("compile", str(network), stdout=f"{network_bytecode}\n")
+        runner.run("disasm", str(network_bytecode), contains=("NATIVE_CALL",))
+
         practical = directory / "builtins_practical.agne"
         practical.write_bytes((ROOT / "examples" / practical.name).read_bytes())
         practical_output = "Hello Ada\n3\nwhole\n7 items\n5\n7\n"
@@ -133,6 +154,25 @@ def smoke(executable: Path, expected_version: str | None = None) -> int:
         flow = str(directory / "control_flow.agne")
         runner.run("tokens", flow, contains=("shift", "cycle", "<eof>"))
         runner.run("ast", flow, contains=("program ", "cycle", "name count"))
+
+        # Records: construction, nested field access, copy-on-write assignment,
+        # and the new opcodes must survive packaging and bytecode validation.
+        records = directory / "records.agne"
+        records.write_bytes((ROOT / "examples" / "records.agne").read_bytes())
+        runner.run(
+            "run", str(records),
+            stdout="1\n4\ndiagonal\nrecord\n"
+                   'Segment { start: Point { x: 1, y: 2 }, end: Point { x: 3, y: 4 }, '
+                   'label: "diagonal" }\n'
+                   "10\n1\n1\n"
+                   'Segment { start: Point { x: 10, y: 2 }, end: Point { x: 3, y: 4 }, '
+                   'label: "diagonal" }\n',
+        )
+        runner.run("check", str(records), stdout=f"{records}: valid\n")
+        records_bytecode = records.with_suffix(".apb")
+        runner.run("compile", str(records), stdout=f"{records_bytecode}\n")
+        runner.run("disasm", str(records_bytecode),
+                   contains=("ASSEMBLE", "GET_FIELD", "SET_FIELD"))
 
         source = directory / "stdin conversions.agne"
         source.write_text(

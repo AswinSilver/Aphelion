@@ -17,6 +17,7 @@ typedef struct Symbol {
     const char *name;       /* borrowed from the AST */
     SymbolKind kind;
     TypeKind type;
+    AstRecord *record;      /* identity when type is TYPE_RECORD */
     bool mutable;
     bool defined;
     union {
@@ -43,6 +44,7 @@ typedef struct SemanticContext {
     bool ok;
     Scope *global;
     unsigned native_modules;
+    AstProgram *program;
 } SemanticContext;
 
 static void semantic_error_span(SemanticContext *context, SourceSpan span,
@@ -88,7 +90,8 @@ static Symbol *scope_lookup(Scope *scope, const char *name) {
 
 static Symbol *scope_declare(SemanticContext *context, Scope *scope,
                              const char *name, SymbolKind kind, TypeKind type,
-                             bool mutable, void *node, SourceSpan span) {
+                             AstRecord *record, bool mutable, void *node,
+                             SourceSpan span) {
     Symbol *symbol;
     if (scope == NULL) {
         return NULL;
@@ -117,6 +120,7 @@ static Symbol *scope_declare(SemanticContext *context, Scope *scope,
     symbol->name = name;
     symbol->kind = kind;
     symbol->type = type;
+    symbol->record = record;
     symbol->mutable = mutable;
     symbol->defined = false;
     if (kind == SYMBOL_FUNCTION) {
@@ -144,6 +148,144 @@ static void scope_free_symbols(Scope *scope) {
         symbol = next;
     }
     scope->symbols = NULL;
+}
+
+static AstRecord *find_record(SemanticContext *context, const char *name) {
+    size_t i;
+    if (context == NULL || context->program == NULL || name == NULL) {
+        return NULL;
+    }
+    for (i = 0u; i < context->program->item_count; ++i) {
+        AstTopLevel *item = &context->program->items[i];
+        if (item->kind == AST_TOP_RECORD && item->as.record != NULL &&
+            item->as.record->name != NULL &&
+            strcmp(item->as.record->name, name) == 0) {
+            return item->as.record;
+        }
+    }
+    return NULL;
+}
+
+static bool resolve_record(SemanticContext *context, AstRecord *record);
+
+static bool resolve_type(SemanticContext *context, AstType *type,
+                         SourceSpan span) {
+    AstRecord *record;
+    if (type == NULL) {
+        return false;
+    }
+    if (type->kind != TYPE_RECORD) {
+        return true;
+    }
+    if (type->record != NULL) {
+        return resolve_record(context, type->record);
+    }
+    record = find_record(context, type->name);
+    if (record == NULL) {
+        semantic_error_span(context, span, "unknown record type '%s'",
+                            type->name != NULL ? type->name : "<unnamed>");
+        type->kind = TYPE_ERROR;
+        return false;
+    }
+    type->record = record;
+    return resolve_record(context, record);
+}
+
+static bool resolve_record(SemanticContext *context, AstRecord *record) {
+    size_t i;
+    size_t j;
+    if (record == NULL) {
+        return false;
+    }
+    if (record->resolved) {
+        return true;
+    }
+    if (record->resolving) {
+        semantic_error_span(context, record->span,
+                            "recursive record type '%s' is not supported",
+                            record->name != NULL ? record->name : "<unnamed>");
+        return false;
+    }
+    record->resolving = true;
+    if (record->name == NULL || record->name[0] == '\0') {
+        semantic_error_span(context, record->span, "record has no name");
+    }
+    if (record->field_count == 0u) {
+        semantic_error_span(context, record->span,
+                            "record '%s' must declare at least one field",
+                            record->name != NULL ? record->name : "<unnamed>");
+    }
+    for (i = 0u; i < record->field_count; ++i) {
+        AstRecordField *field = &record->fields[i];
+        if (field->name == NULL || field->name[0] == '\0') {
+            semantic_error_span(context, field->span,
+                                "record field has no name");
+            continue;
+        }
+        for (j = 0u; j < i; ++j) {
+            if (record->fields[j].name != NULL &&
+                strcmp(record->fields[j].name, field->name) == 0) {
+                semantic_error_span(context, field->span,
+                                    "duplicate record field '%s'", field->name);
+            }
+        }
+        if (!resolve_type(context, &field->type, field->span)) {
+            if (field->type.kind != TYPE_ERROR) {
+                field->type.kind = TYPE_ERROR;
+            }
+            continue;
+        }
+        if (field->type.kind == TYPE_UNKNOWN) {
+            semantic_error_span(context, field->span,
+                                "field '%s' has no type", field->name);
+            field->type.kind = TYPE_ERROR;
+        } else if (field->type.kind == TYPE_SILENT ||
+                   field->type.kind == TYPE_HOLLOW) {
+            semantic_error_span(context, field->span,
+                                "field '%s' cannot have type %s", field->name,
+                                type_kind_name(field->type.kind));
+            field->type.kind = TYPE_ERROR;
+        }
+    }
+    record->resolving = false;
+    record->resolved = true;
+    return true;
+}
+
+static AstRecordField *record_find_field(AstRecord *record,
+                                         const char *name) {
+    size_t i;
+    if (record == NULL || name == NULL) {
+        return NULL;
+    }
+    for (i = 0u; i < record->field_count; ++i) {
+        if (record->fields[i].name != NULL &&
+            strcmp(record->fields[i].name, name) == 0) {
+            return &record->fields[i];
+        }
+    }
+    return NULL;
+}
+
+static bool types_match(TypeKind expected, AstRecord *expected_record,
+                        TypeKind actual, AstRecord *actual_record) {
+    if (expected == TYPE_ERROR || actual == TYPE_ERROR) {
+        return true;
+    }
+    if (expected != actual) {
+        if (expected == TYPE_DECIMAL && actual == TYPE_WHOLE) {
+            return true;
+        }
+        if (type_kind_is_list(expected) && expected != TYPE_LIST_EMPTY &&
+            actual == TYPE_LIST_EMPTY) {
+            return true;
+        }
+        return false;
+    }
+    if (expected == TYPE_RECORD) {
+        return expected_record == actual_record;
+    }
+    return true;
 }
 
 static TypeKind numeric_result(TypeKind left, TypeKind right) {
@@ -319,6 +461,7 @@ static TypeKind check_name(SemanticContext *context, Scope *scope,
         return TYPE_ERROR;
     }
     expression->inferred_type = symbol->type;
+    expression->inferred_record = symbol->record;
     return symbol->type;
 }
 
@@ -415,6 +558,7 @@ static TypeKind check_call(SemanticContext *context, Scope *scope,
     size_t i;
     size_t expected_count = 0u;
     AstParameter *parameters = NULL;
+    AstRecord *result_record = NULL;
     TypeKind result = TYPE_ERROR;
 
     if (callee != NULL && callee->kind == AST_EXPR_MEMBER) {
@@ -542,6 +686,7 @@ static TypeKind check_call(SemanticContext *context, Scope *scope,
             expected_count = symbol->as.function->parameter_count;
             parameters = symbol->as.function->parameters;
             result = symbol->as.function->return_type.kind;
+            result_record = symbol->as.function->return_type.record;
             if (result == TYPE_UNKNOWN) {
                 result = TYPE_ERROR;
             }
@@ -570,7 +715,9 @@ static TypeKind check_call(SemanticContext *context, Scope *scope,
                 semantic_error_span(context, parameters[i].span,
                                     "parameter '%s' has no type",
                                     parameters[i].name);
-            } else if (!semantic_types_compatible(expected, actual)) {
+            } else if (!types_match(expected, parameters[i].type.record,
+                                    actual,
+                                    expression->as.call.arguments[i]->inferred_record)) {
                 semantic_error_span(context, expression->as.call.arguments[i]->span,
                                     "argument %lu to '%s' has type %s; expected %s",
                                     (unsigned long)(i + 1u), symbol->name,
@@ -580,6 +727,7 @@ static TypeKind check_call(SemanticContext *context, Scope *scope,
         }
     }
     expression->inferred_type = result;
+    expression->inferred_record = result == TYPE_RECORD ? result_record : NULL;
     return result;
 }
 
@@ -592,6 +740,78 @@ static TypeKind check_expression(SemanticContext *context, Scope *scope,
         return TYPE_ERROR;
     }
     switch (expression->kind) {
+    case AST_EXPR_ASSEMBLE: {
+        AstRecord *record = find_record(context,
+                                        expression->as.assemble.record_name);
+        size_t i;
+        size_t j;
+        bool valid = true;
+        if (record == NULL) {
+            semantic_error_span(context, expression->span,
+                                "unknown record type '%s'",
+                                expression->as.assemble.record_name != NULL
+                                    ? expression->as.assemble.record_name
+                                    : "<unnamed>");
+            result = TYPE_ERROR;
+            break;
+        }
+        (void)resolve_record(context, record);
+        expression->as.assemble.record = record;
+        for (i = 0u; i < expression->as.assemble.field_count; ++i) {
+            AstRecordField *field;
+            TypeKind actual = check_expression(
+                context, scope, expression->as.assemble.values[i]);
+            const char *name = expression->as.assemble.field_names[i];
+            field = record_find_field(record, name);
+            for (j = 0u; j < i; ++j) {
+                if (expression->as.assemble.field_names[j] != NULL &&
+                    name != NULL &&
+                    strcmp(expression->as.assemble.field_names[j], name) == 0) {
+                    semantic_error_span(context,
+                                        expression->as.assemble.values[i]->span,
+                                        "record field '%s' is initialized twice",
+                                        name);
+                    valid = false;
+                }
+            }
+            if (field == NULL) {
+                semantic_error_span(context, expression->as.assemble.values[i]->span,
+                                    "record '%s' has no field '%s'",
+                                    record->name != NULL ? record->name : "<unnamed>",
+                                    name != NULL ? name : "<unnamed>");
+                valid = false;
+            } else if (!types_match(field->type.kind, field->type.record, actual,
+                                    expression->as.assemble.values[i]->inferred_record)) {
+                semantic_error_span(context, expression->as.assemble.values[i]->span,
+                                    "field '%s' has type %s; expected %s", name,
+                                    type_kind_name(actual),
+                                    type_kind_name(field->type.kind));
+                valid = false;
+            }
+        }
+        for (i = 0u; i < record->field_count; ++i) {
+            size_t seen = 0u;
+            for (j = 0u; j < expression->as.assemble.field_count; ++j) {
+                if (record->fields[i].name != NULL &&
+                    expression->as.assemble.field_names[j] != NULL &&
+                    strcmp(record->fields[i].name,
+                           expression->as.assemble.field_names[j]) == 0) {
+                    seen += 1u;
+                }
+            }
+            if (seen == 0u) {
+                semantic_error_span(context, expression->span,
+                                    "record '%s' is missing field '%s'",
+                                    record->name != NULL ? record->name : "<unnamed>",
+                                    record->fields[i].name != NULL
+                                        ? record->fields[i].name : "<unnamed>");
+                valid = false;
+            }
+        }
+        expression->inferred_record = record;
+        result = valid ? TYPE_RECORD : TYPE_ERROR;
+        break;
+    }
     case AST_EXPR_LIST: {
         size_t i;
         TypeKind element = TYPE_UNKNOWN;
@@ -662,14 +882,50 @@ static TypeKind check_expression(SemanticContext *context, Scope *scope,
         return check_name(context, scope, expression);
     case AST_EXPR_GROUP:
         result = check_expression(context, scope, expression->as.group.inner);
+        expression->inferred_record = expression->as.group.inner != NULL
+                                          ? expression->as.group.inner->inferred_record
+                                          : NULL;
         break;
     case AST_EXPR_CALL:
         return check_call(context, scope, expression);
-    case AST_EXPR_MEMBER:
-        semantic_error_span(context, expression->span,
-                            "native function access must be called");
-        result = TYPE_ERROR;
+    case AST_EXPR_MEMBER: {
+        AstExpr *target = unwrap_group(expression->as.member.target);
+        if (target != NULL && target->kind == AST_EXPR_NAME &&
+            target->as.name.name != NULL &&
+            aphelion_native_module_flag(target->as.name.name) != 0u) {
+            semantic_error_span(context, expression->span,
+                                "native function access must be called");
+            result = TYPE_ERROR;
+            break;
+        }
+        left = check_expression(context, scope, target);
+        if (left == TYPE_RECORD && target != NULL &&
+            target->inferred_record != NULL) {
+            AstRecordField *field = record_find_field(target->inferred_record,
+                                                      expression->as.member.name);
+            if (field == NULL) {
+                semantic_error_span(context, expression->span,
+                                    "record '%s' has no field '%s'",
+                                    target->inferred_record->name != NULL
+                                        ? target->inferred_record->name : "<unnamed>",
+                                    expression->as.member.name != NULL
+                                        ? expression->as.member.name : "<unnamed>");
+                result = TYPE_ERROR;
+            } else {
+                expression->as.member.field = field;
+                expression->inferred_record = field->type.record;
+                result = field->type.kind;
+            }
+        } else if (left != TYPE_ERROR) {
+            semantic_error_span(context, expression->span,
+                                "member access requires a record, got %s",
+                                type_kind_name(left));
+            result = TYPE_ERROR;
+        } else {
+            result = TYPE_ERROR;
+        }
         break;
+    }
     case AST_EXPR_UNARY:
         left = check_expression(context, scope, expression->as.unary.operand);
         if (expression->as.unary.op == AST_UNARY_NOT) {
@@ -745,8 +1001,18 @@ static TypeKind check_expression(SemanticContext *context, Scope *scope,
             break;
         case AST_BINARY_EQUAL:
         case AST_BINARY_NOT_EQUAL:
-            if (!semantic_types_compatible(left, right) &&
-                !semantic_types_compatible(right, left)) {
+            if (!types_match(left,
+                             expression->as.binary.left != NULL
+                                 ? expression->as.binary.left->inferred_record : NULL,
+                             right,
+                             expression->as.binary.right != NULL
+                                 ? expression->as.binary.right->inferred_record : NULL) &&
+                !types_match(right,
+                             expression->as.binary.right != NULL
+                                 ? expression->as.binary.right->inferred_record : NULL,
+                             left,
+                             expression->as.binary.left != NULL
+                                 ? expression->as.binary.left->inferred_record : NULL)) {
                 semantic_error_span(context, expression->span,
                                     "cannot compare values of type %s and %s",
                                     type_kind_name(left), type_kind_name(right));
@@ -771,20 +1037,136 @@ static TypeKind check_expression(SemanticContext *context, Scope *scope,
         break;
     case AST_EXPR_ASSIGN: {
         AstExpr *target = expression->as.assignment.target;
-        TypeKind value_type = check_expression(context, scope,
-                                               expression->as.assignment.value);
+        AstExpr *unwrapped = unwrap_group(target);
+        AstExpr *value = expression->as.assignment.value;
+        TypeKind value_type;
         Symbol *symbol = NULL;
+        if (unwrapped != NULL && unwrapped->kind == AST_EXPR_MEMBER) {
+            AstExpr *chain[128];
+            size_t depth = 0u;
+            AstExpr *node = unwrapped;
+            AstExpr *root;
+            AstRecord *current_record;
+            AstRecordField *field = NULL;
+            bool path_ok = true;
+            while (node != NULL && node->kind == AST_EXPR_MEMBER) {
+                if (depth == sizeof(chain) / sizeof(chain[0])) {
+                    semantic_error_span(context, node->span,
+                                        "record field assignment is nested too deeply");
+                    path_ok = false;
+                    break;
+                }
+                chain[depth++] = node;
+                node = unwrap_group(node->as.member.target);
+            }
+            if (!path_ok) {
+                result = TYPE_ERROR;
+                break;
+            }
+            if (expression->as.assignment.op != AST_ASSIGN_SET) {
+                semantic_error_span(context, expression->span,
+                                    "record fields support only '=' assignment");
+                result = TYPE_ERROR;
+                break;
+            }
+            root = node;
+            if (root == NULL || root->kind != AST_EXPR_NAME) {
+                semantic_error_span(context, unwrapped->span,
+                                    "record field assignment requires a record variable");
+                result = TYPE_ERROR;
+                break;
+            }
+            symbol = scope_lookup(scope, root->as.name.name);
+            if (symbol == NULL) {
+                semantic_error_span(context, root->span,
+                                    "undefined name '%s'", root->as.name.name);
+                result = TYPE_ERROR;
+                break;
+            }
+            root->resolved_symbol = symbol->kind == SYMBOL_PARAMETER
+                                        ? (void *)symbol->as.parameter
+                                    : symbol->kind == SYMBOL_FUNCTION
+                                        ? (void *)symbol->as.function
+                                        : (void *)symbol->as.declaration;
+            root->inferred_type = symbol->type;
+            root->inferred_record = symbol->record;
+            if (symbol->kind == SYMBOL_FUNCTION) {
+                semantic_error_span(context, root->span,
+                                    "function '%s' cannot be assigned", symbol->name);
+                result = TYPE_ERROR;
+                break;
+            }
+            if (!symbol->mutable) {
+                semantic_error_span(context, root->span,
+                                    "cannot assign a field of immutable name '%s'",
+                                    symbol->name);
+            }
+            if (!symbol->defined) {
+                semantic_error_span(context, root->span,
+                                    "cannot assign a field of '%s' before its initializer",
+                                    symbol->name);
+            }
+            if (symbol->type != TYPE_RECORD || symbol->record == NULL) {
+                semantic_error_span(context, root->span,
+                                    "field assignment requires a record, got %s",
+                                    type_kind_name(symbol->type));
+                result = TYPE_ERROR;
+                break;
+            }
+            current_record = symbol->record;
+            for (size_t level = depth; level > 0u; --level) {
+                AstExpr *member = chain[level - 1u];
+                field = record_find_field(current_record, member->as.member.name);
+                if (field == NULL) {
+                    semantic_error_span(context, member->span,
+                                        "record '%s' has no field '%s'",
+                                        current_record->name != NULL
+                                            ? current_record->name : "<unnamed>",
+                                        member->as.member.name != NULL
+                                            ? member->as.member.name : "<unnamed>");
+                    path_ok = false;
+                    break;
+                }
+                member->as.member.field = field;
+                member->inferred_type = field->type.kind;
+                member->inferred_record = field->type.record;
+                if (level > 1u && field->type.kind != TYPE_RECORD) {
+                    semantic_error_span(context, member->span,
+                                        "field '%s' has type %s, not a record",
+                                        field->name != NULL ? field->name : "<unnamed>",
+                                        type_kind_name(field->type.kind));
+                    path_ok = false;
+                    break;
+                }
+                current_record = field->type.record;
+            }
+            if (!path_ok) {
+                result = TYPE_ERROR;
+                break;
+            }
+            value_type = check_expression(context, scope, value);
+            if (!types_match(field->type.kind, field->type.record, value_type,
+                             value != NULL ? value->inferred_record : NULL)) {
+                semantic_error_span(context, value != NULL ? value->span : unwrapped->span,
+                                    "cannot assign %s to field '%s' of type %s",
+                                    type_kind_name(value_type),
+                                    field->name != NULL ? field->name : "<unnamed>",
+                                    type_kind_name(field->type.kind));
+            }
+            expression->resolved_symbol = root->resolved_symbol;
+            expression->inferred_record = field->type.record;
+            result = field->type.kind;
+            break;
+        }
         if (target == NULL || target->kind != AST_EXPR_NAME) {
-            AstExpr *unwrapped = unwrap_group(target);
-            semantic_error_span(context, expression->as.assignment.target != NULL
-                                      ? expression->as.assignment.target->span
-                                      : expression->span,
+            semantic_error_span(context, target != NULL ? target->span : expression->span,
                                 unwrapped != NULL && unwrapped->kind == AST_EXPR_INDEX
                                     ? "lists are immutable; indexed assignment is not allowed"
                                     : "assignment target must be a variable name");
             result = TYPE_ERROR;
             break;
         }
+        value_type = check_expression(context, scope, value);
         symbol = scope_lookup(scope, target->as.name.name);
         if (symbol == NULL) {
             semantic_error_span(context, target->span,
@@ -798,6 +1180,7 @@ static TypeKind check_expression(SemanticContext *context, Scope *scope,
                                       ? (void *)symbol->as.function
                                       : (void *)symbol->as.declaration;
         target->inferred_type = symbol->type;
+        target->inferred_record = symbol->record;
         if (symbol->kind == SYMBOL_FUNCTION) {
             semantic_error_span(context, target->span,
                                 "function '%s' cannot be assigned", symbol->name);
@@ -825,15 +1208,15 @@ static TypeKind check_expression(SemanticContext *context, Scope *scope,
              !type_kind_is_numeric(value_type))) {
             semantic_error_span(context, expression->span,
                                 "compound assignment requires numeric operands");
-        } else if (!semantic_types_compatible(symbol->type, value_type)) {
-            semantic_error_span(context, expression->as.assignment.value != NULL
-                                      ? expression->as.assignment.value->span
-                                      : expression->span,
+        } else if (!types_match(symbol->type, symbol->record, value_type,
+                                value != NULL ? value->inferred_record : NULL)) {
+            semantic_error_span(context, value != NULL ? value->span : expression->span,
                                 "cannot assign %s to %s '%s'",
                                 type_kind_name(value_type),
                                 type_kind_name(symbol->type), symbol->name);
         }
         expression->resolved_symbol = target->resolved_symbol;
+        expression->inferred_record = symbol->record;
         result = symbol->type;
         break;
     }
@@ -873,17 +1256,21 @@ static void check_declaration(SemanticContext *context, Scope *scope,
                             "anchor initializer must be a compile-time constant expression");
     }
     if (declared != TYPE_UNKNOWN) {
-        if (!semantic_types_compatible(declared, actual)) {
+        if (!types_match(declared, statement->as.var_decl.type.record,
+                         actual, initializer->inferred_record)) {
             semantic_error_span(context, initializer->span,
                                 "initializer for '%s' has type %s; expected %s",
                                 statement->as.var_decl.name,
                                 type_kind_name(actual), type_kind_name(declared));
         }
         symbol->type = declared;
+        symbol->record = statement->as.var_decl.type.record;
     } else if (actual == TYPE_UNKNOWN || actual == TYPE_ERROR) {
         symbol->type = TYPE_ERROR;
+        symbol->record = NULL;
     } else {
         symbol->type = actual;
+        symbol->record = initializer->inferred_record;
     }
     symbol->defined = true;
 }
@@ -912,9 +1299,12 @@ static void check_statement(SemanticContext *context, Scope *scope,
     }
     switch (statement->kind) {
     case AST_STMT_VAR_DECL:
+        (void)resolve_type(context, &statement->as.var_decl.type,
+                           statement->span);
         symbol = scope_declare(context, scope, statement->as.var_decl.name,
                                SYMBOL_VARIABLE,
                                statement->as.var_decl.type.kind,
+                               statement->as.var_decl.type.record,
                                statement->as.var_decl.storage == AST_STORAGE_SHIFT,
                                statement, statement->span);
         check_declaration(context, scope, statement, symbol);
@@ -945,8 +1335,10 @@ static void check_statement(SemanticContext *context, Scope *scope,
             if (function->function->return_type.kind == TYPE_SILENT) {
                 semantic_error_span(context, statement->as.yield.expression->span,
                                     "silent orbit cannot yield a value");
-            } else if (!semantic_types_compatible(function->function->return_type.kind,
-                                                   value)) {
+            } else if (!types_match(function->function->return_type.kind,
+                                     function->function->return_type.record,
+                                     value,
+                                     statement->as.yield.expression->inferred_record)) {
                 semantic_error_span(context, statement->as.yield.expression->span,
                                     "yield has type %s; orbit '%s' returns %s",
                                     type_kind_name(value), function->function->name,
@@ -1005,7 +1397,8 @@ static void check_statement(SemanticContext *context, Scope *scope,
             binding->as.var_decl.type.kind = element == TYPE_UNKNOWN ? TYPE_ERROR : element;
             symbol = scope_declare(context, &loop_scope, binding->as.var_decl.name,
                                    SYMBOL_VARIABLE, binding->as.var_decl.type.kind,
-                                   false, binding, binding->span);
+                                   binding->as.var_decl.type.record, false,
+                                   binding, binding->span);
             if (symbol != NULL) symbol->defined = true;
         }
         if (function != NULL) function->loop_depth += 1u;
@@ -1032,18 +1425,46 @@ static void check_statement(SemanticContext *context, Scope *scope,
 static void predeclare_program(SemanticContext *context, AstProgram *program,
                                Scope *global) {
     size_t i;
+    size_t j;
+    /* Record declarations share one type namespace. */
+    for (i = 0u; i < program->item_count; ++i) {
+        AstTopLevel *item = &program->items[i];
+        if (item->kind != AST_TOP_RECORD || item->as.record == NULL) {
+            continue;
+        }
+        for (j = 0u; j < i; ++j) {
+            AstTopLevel *earlier = &program->items[j];
+            if (earlier->kind == AST_TOP_RECORD && earlier->as.record != NULL &&
+                earlier->as.record->name != NULL && item->as.record->name != NULL &&
+                strcmp(earlier->as.record->name, item->as.record->name) == 0) {
+                semantic_error_span(context, item->as.record->span,
+                                    "duplicate record type '%s'",
+                                    item->as.record->name);
+                break;
+            }
+        }
+        (void)resolve_record(context, item->as.record);
+    }
     for (i = 0u; i < program->item_count; ++i) {
         AstTopLevel *item = &program->items[i];
         if (item->kind == AST_TOP_FUNCTION) {
             AstFunction *function = item->as.function;
+            (void)resolve_type(context, &function->return_type, function->span);
+            for (j = 0u; j < function->parameter_count; ++j) {
+                (void)resolve_type(context, &function->parameters[j].type,
+                                   function->parameters[j].span);
+            }
             (void)scope_declare(context, global, function->name,
-                                SYMBOL_FUNCTION, TYPE_UNKNOWN, false,
+                                SYMBOL_FUNCTION, TYPE_UNKNOWN, NULL, false,
                                 function, function->span);
         } else if (item->kind == AST_TOP_DECLARATION) {
             AstStmt *statement = item->as.statement;
+            (void)resolve_type(context, &statement->as.var_decl.type,
+                               statement->span);
             (void)scope_declare(context, global, statement->as.var_decl.name,
                                 SYMBOL_VARIABLE,
                                 statement->as.var_decl.type.kind,
+                                statement->as.var_decl.type.record,
                                 statement->as.var_decl.storage == AST_STORAGE_SHIFT,
                                 statement, statement->span);
         }
@@ -1075,8 +1496,9 @@ static void check_function(SemanticContext *context, Scope *global,
             semantic_error_span(context, parameter->span, "silent is not a parameter value type");
         }
         symbol = scope_declare(context, &function_scope, parameter->name,
-                               SYMBOL_PARAMETER, parameter->type.kind, false,
-                               parameter, parameter->span);
+                               SYMBOL_PARAMETER, parameter->type.kind,
+                               parameter->type.record, false, parameter,
+                               parameter->span);
         if (symbol != NULL) {
             symbol->defined = true;
         }
@@ -1104,6 +1526,7 @@ bool semantic_check(AstProgram *program, Diagnostics *diagnostics) {
     context.diagnostics = diagnostics;
     context.ok = !program->had_parse_error;
     context.native_modules = program->native_modules;
+    context.program = program;
     memset(&global, 0, sizeof(global));
     context.global = &global;
     predeclare_program(&context, program, &global);

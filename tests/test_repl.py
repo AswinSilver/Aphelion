@@ -293,7 +293,7 @@ def test_native_terminal_banner_prompt_and_flush(aphelion_executable):
 
     try:
         first = until_prompt()  # Must be flushed before any input arrives.
-        assert b"Aphelion 0.1.0 REPL" in first
+        assert b"Aphelion 0.2.0 REPL" in first
         os.write(master, b"1 + 2\n")
         second = until_prompt()
         assert b"3\r\n" in second

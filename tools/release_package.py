@@ -7,10 +7,10 @@ imports before writing an archive.
 
 Examples::
 
-    python tools/release_package.py windows --version 0.1.0 \
-        --executable .\\aphelion.exe --output dist\\aphelion-0.1.0-windows.zip
-    python tools/release_package.py linux --version 0.1.0 \
-        --executable ./aphelion --output dist/aphelion-0.1.0-linux.tar.gz
+    python tools/release_package.py windows --version 0.2.0 \
+        --executable .\\aphelion.exe --output dist\\aphelion-0.2.0-windows.zip
+    python tools/release_package.py linux --version 0.2.0 \
+        --executable ./aphelion --output dist/aphelion-0.2.0-linux.tar.gz
 """
 
 from __future__ import annotations
@@ -54,7 +54,9 @@ REQUIRED_EXAMPLES = (
     "traverse.agne",
     "repl_lines.agne",
     "modules.agne",
+    "records.agne",
     "acsl_demo.agne",
+    "ansl_demo.agne",
 )
 REQUIRED_MODULES = ("lib/math.agne",)
 SYSTEM_API_SET_PREFIXES = ("api-ms-win-", "ext-ms-win-")
@@ -744,7 +746,7 @@ def package(mode: str, version: str, output: Path, executable: Path,
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("mode", choices=("windows", "linux"), help="native archive format and dependency inspector")
-    parser.add_argument("--version", required=True, help="release version, for example 0.1.0")
+    parser.add_argument("--version", required=True, help="release version, for example 0.2.0")
     parser.add_argument("--output", required=True, type=Path, help="destination .zip or .tar.gz archive")
     parser.add_argument("--executable", required=True, type=Path, help="exact prebuilt native executable path")
     parser.add_argument("--project-root", type=Path, default=ROOT, help="project root containing examples/ (default: repository root)")

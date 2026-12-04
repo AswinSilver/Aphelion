@@ -14,6 +14,32 @@ a cryptographically secure random generator, and password-based key derivation.
 The algorithms come from OpenSSL's `libcrypto` and the pinned upstream Argon2
 reference implementation; none of them are implemented inside Aphelion.
 
+## What ACSL is
+
+ACSL is a **native binding**, not an independent cryptography implementation.
+Its value is the part Aphelion actually owns:
+
+- a statically registered, typed function surface reachable from Aphelion;
+- validation of arguments, lengths, key/nonce sizes, and envelope structure;
+- conversion between Aphelion `text` values and OpenSSL/Argon2 byte buffers;
+- bounded allocation with checked size arithmetic;
+- translation of library failures into source-located runtime diagnostics;
+- ownership and cleanup of every temporary buffer and returned value.
+
+The cryptographic primitives, protocol constructions, constant-time comparison
+helpers, and secure random source are supplied by OpenSSL `libcrypto`; Argon2id
+comes from the vendored upstream Argon2 source compiled into the binary. ACSL
+does not claim to replace, reimplement, or improve those libraries. `libssl` is
+linked for the separate ANSL/TLS functionality; it is not required by ACSL at
+runtime and is not the source of ACSL's cryptographic operations.
+
+Passing the ACSL test suite means that the documented vectors, round trips,
+tamper checks, and allocation-failure paths behave as tested. It is **not** an
+independent security audit, a formal verification, a side-channel analysis, or
+a guarantee that a program using ACSL is secure. Review the threat model,
+protocol design, key management, and OpenSSL/Argon2 versions for your own
+deployment.
+
 Supported platforms are **Windows x64** and **Linux x64**.  macOS is not a
 supported target.
 
@@ -25,7 +51,9 @@ end users beyond the Aphelion package itself.
 ### Build requirements
 
 - A C11 compiler and the platform C runtime.
-- OpenSSL 3.0 or newer development headers and `libcrypto`.
+- OpenSSL 3.0 or newer development headers.  ACSL itself calls only
+  `libcrypto`; the full Aphelion binary also links `libssl` because the separate
+  ANSL module provides TLS support.
 - No separate Argon2 package: `third_party/argon2` contains the pinned upstream
   source (tag `20190702`) and is compiled into the binary.
 
@@ -43,30 +71,36 @@ pacman -S mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-openssl
 make build
 ```
 
-A direct GCC build needs the vendored Argon2 include directory and `-lcrypto`:
+A direct GCC build needs the vendored Argon2 include directory, OpenSSL, and the
+platform socket/thread libraries:
 
 ```sh
 gcc -std=c11 -Wall -Wextra -Wpedantic -Werror \
-    -Iinclude -Ithird_party/argon2/include src/*.c -lcrypto -o aphelion
+    -Iinclude -Ithird_party/argon2/include src/*.c \
+    -lssl -lcrypto -lm -pthread -o aphelion
 ```
 
 `OPENSSL_CFLAGS` and `OPENSSL_LIBS` override OpenSSL discovery in the
-`Makefile`; CMake uses `find_package(OpenSSL 3.0 REQUIRED COMPONENTS Crypto)`
-and honours `OpenSSL_ROOT_DIR`.
+`Makefile`; CMake uses
+`find_package(OpenSSL 3.0 REQUIRED COMPONENTS Crypto SSL)` and honours
+`OpenSSL_ROOT_DIR`.
 
 ### Runtime dependencies
 
-`libcrypto` is linked dynamically.  End users do not need a compiler or
-development headers, but the OpenSSL runtime library must be available:
+`libcrypto` is required for ACSL and is linked dynamically.  The full Aphelion
+binary also links `libssl` for ANSL/TLS, so both OpenSSL runtime libraries are
+present in packaged builds.  End users do not need a compiler or development
+headers, but those runtime libraries must be available:
 
-- **Linux x64**: the distribution's `libcrypto.so.3` (OpenSSL 3.x) or the
-  equivalent OpenSSL 4 runtime, normally installed by `libssl3`/`openssl-libs`.
-- **Windows x64**: the matching `libcrypto-<major>-x64.dll`
-  (`libcrypto-3-x64.dll` with OpenSSL 3.x, `libcrypto-4-x64.dll` with OpenSSL
-  4.x), shipped next to `aphelion.exe` in the release package.
+- **Linux x64**: the distribution's `libssl.so.3` and `libcrypto.so.3`
+  (OpenSSL 3.x) or the equivalent OpenSSL 4 runtime, normally installed by
+  `libssl3`/`openssl-libs`.
+- **Windows x64**: the matching `libssl-<major>-x64.dll` and
+  `libcrypto-<major>-x64.dll`, shipped next to `aphelion.exe` in the release
+  package.
   `docs/RELEASE.md` describes the packaged layout.
 
-If the library is missing, the operating system reports a load failure before
+If a library is missing, the operating system reports a load failure before
 Aphelion starts; the program itself cannot report it.
 
 ## Import syntax
@@ -354,6 +388,17 @@ Diagnostics never contain key bytes, passwords, derived keys, or plaintext.
 - **Argon2 is single-threaded** in this build (`ARGON2_NO_THREADS`) to keep the
   runtime free of threading dependencies.  This affects speed, not the derived
   output.
+- **Not independently audited or formally verified.**  The test suite is
+  evidence about the tested paths, not a proof of correctness or security.
+  ACSL's validation and error handling do not audit the underlying OpenSSL or
+  Argon2 implementations.
+- **Not a security boundary by itself.**  The binding validates lengths and
+  envelope structure, but callers are still responsible for key generation,
+  nonce uniqueness, secret storage, protocol design, and choosing appropriate
+  algorithms and parameters.
+- **Passing tests are not a side-channel guarantee.**  Constant-time helpers are
+  used for MAC comparison, but the full program, Argon2 parameters, and the host
+  platform are outside that claim.
 
 ## Example program
 

@@ -14,7 +14,7 @@ Aphelion is split into independent C modules.  Public interfaces live under
 | `file.h` / `file.c` | Checked UTF-8-to-wide Windows file opens/stat, native-byte POSIX file operations. |
 | `semantic.h` / `semantic.c` | Nested scopes, symbols, type inference, mutability, signatures, control-flow checks. |
 | `bytecode.h` / `bytecode.c` | Instruction vectors, constants, functions, `.apb` serialization, disassembly. |
-| `value.h` / `value.c` | Tagged runtime values, text/list reference counting, equality and output formatting. |
+| `value.h` / `value.c` | Tagged runtime values, text/list/record reference counting, equality and output formatting. |
 | `compiler.h` / `compiler.c` | Validated AST to stack bytecode, locals, globals, jumps, calls. |
 | `vm.h` / `vm.c` | Bounded operand stack, call frames, instruction dispatch, runtime errors. |
 | `native.h` / `acsl*.c` | Compiled-in native module registry and the ACSL cryptography implementation. |
@@ -48,12 +48,13 @@ interpret source-level control keywords.
 
 ## Native module flow
 
-`module.c` recognises `summon acsl` by name, records the module bit on the
-`AstProgram`, and never performs a filesystem lookup for it.  The semantic
-checker resolves `acsl.name(...)` through the compiled-in registry in
-`native.h`, validates arity and argument types against the function descriptor,
-and stores the registry index on the member expression.  The compiler emits
-`NATIVE_CALL index, argc` after pushing the arguments.
+`module.c` recognises `summon acsl` and `summon ansl` by name, records the
+module bits on the `AstProgram`, and never performs a filesystem lookup for
+either.  The semantic checker resolves `acsl.name(...)` and `ansl.name(...)`
+through the compiled-in registry in `native.h`, validates arity and argument
+types against the function descriptor, and stores the registry index on the
+member expression.  The compiler emits `NATIVE_CALL index, argc` after pushing
+the arguments.
 
 The VM revalidates the index, the argument count, and every runtime argument
 type before calling the registry entry.  Native functions never take ownership
@@ -61,8 +62,9 @@ of their arguments; on success they return one owned value, and on failure they
 return `false` with a short diagnostic that is copied into the VM error.  All
 temporary buffers are freed (and secret buffers cleansed) inside the native
 implementation, so allocation failure leaves no partial state on the stack.
-ACSL links OpenSSL's `libcrypto` and the vendored Argon2 source; no native code
-is loaded at runtime.
+ACSL links OpenSSL's `libcrypto` and the vendored Argon2 source; ANSL uses
+OpenSSL's `libssl` for TLS inspection and the platform socket/thread libraries.
+No native code is loaded at runtime.
 
 ## Memory rules
 
@@ -88,6 +90,10 @@ is loaded at runtime.
   collections/cycles. Checked indexing retains an element; rebinding releases
   only the binding's old reference. Traversal holds one immutable snapshot and
   explicitly clears its hidden/list/element slots at loop exit.
+- Records own their type-name text, field-name text, and a retained reference to
+  every field value. Field assignment is copy-on-write: the runtime allocates a
+  new record and leaves the source and its aliases unchanged. Recursive record
+  types and lists of records are rejected, so source cannot create cycles.
 - Text payloads carry a byte length, including embedded NULs. `to_text(text)`
   moves the retained value directly; debug rendering escapes NULs. AST-to-VM
   compilation and `.apb` I/O use lengths rather than `strlen` for text values.

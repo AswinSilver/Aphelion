@@ -53,6 +53,9 @@ static inline unsigned aphelion_native_module_flag(const char *name) {
     if (name != NULL && strcmp(name, "acsl") == 0) {
         return APHELION_NATIVE_MODULE_ACSL;
     }
+    if (name != NULL && strcmp(name, "ansl") == 0) {
+        return APHELION_NATIVE_MODULE_ANSL;
+    }
     return 0u;
 }
 
@@ -62,8 +65,13 @@ static inline bool aphelion_native_module_known(const char *name) {
 
 static inline unsigned aphelion_native_module_flag_n(const char *name,
                                                      size_t length) {
-    if (name != NULL && length == 4u && memcmp(name, "acsl", 4u) == 0) {
-        return APHELION_NATIVE_MODULE_ACSL;
+    if (name != NULL && length == 4u) {
+        if (memcmp(name, "acsl", 4u) == 0) {
+            return APHELION_NATIVE_MODULE_ACSL;
+        }
+        if (memcmp(name, "ansl", 4u) == 0) {
+            return APHELION_NATIVE_MODULE_ANSL;
+        }
     }
     return 0u;
 }
@@ -72,6 +80,11 @@ static inline unsigned aphelion_native_module_flag_n(const char *name,
 unsigned aphelion_native_function_count(void);
 const AphelionNativeFunction *aphelion_native_function_at(unsigned index);
 int aphelion_native_find(const char *module, const char *name);
+
+/* Module-owned tables, concatenated by the shared registry.  ACSL entries come
+ * first so adding a module never changes an existing bytecode native index. */
+const AphelionNativeFunction *aphelion_acsl_function_table(unsigned *count);
+const AphelionNativeFunction *aphelion_ansl_function_table(unsigned *count);
 
 /* Runtime dispatch.  Validates argument types and arity again so a hand-made
  * .apb cannot bypass the front end. */

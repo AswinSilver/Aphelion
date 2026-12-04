@@ -69,7 +69,16 @@ static int allocations(void) {
         "orbit fail(xs: [text]) -> silent {\n"
         " traverse item in xs { assert(dim, item) }\n yield\n}\n"
         "fail([\"owned failure\\0tail\"])\n",
-        "traverse item in [\"owned\"] { traverse inner in missing { reveal(item) } }\n"};
+        "traverse item in [\"owned\"] { traverse inner in missing { reveal(item) } }\n",
+        "record Point {\n x: whole\n y: whole\n}\n"
+        "record Line {\n start: Point\n end: Point\n label: text\n}\n"
+        "shift p = assemble Point { x: 1, y: 2 }\n"
+        "shift l = assemble Line {\n"
+        " start: p\n end: assemble Point { x: 3, y: 4 }\n label: \"a\\0b\"\n}\n"
+        "l.start.x = 7\n"
+        "reveal(l.start.x)\n"
+        "reveal(to_text(l))\n"
+        "assert(dim, to_text(l))\n"};
     size_t i, point, attempts;
     for (point = 1u; point <= 2u; ++point) {
         Diagnostics diagnostics;
