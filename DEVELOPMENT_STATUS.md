@@ -1,10 +1,11 @@
 # Aphelion development status
 
-## Current state — 0.2.1 optional ACSL and ANSL TLS (2026-12-04)
+## Current state — optional ACSL and ANSL TLS builds (2026-12-04)
 
-All work is local on branch `improvement/v0.2.1`; no commit, push, merge, tag,
-or release has been performed in this pass. The `v0.1.0` tag is untouched and no
-`v0.2.1` tag or release exists.
+This work was merged to `main` in PR #4 (merge commit `20c41fe`), and the
+Makefile stability fixes from the follow-up audit merged in PR #5 (`34d9c6a`).
+The release version remains `0.2.0` (`include/aphelion/version.h`); the
+`v0.1.0` tag is untouched and no `v0.2.1` tag or release exists.
 
 ### Implemented in this pass
 

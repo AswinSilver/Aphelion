@@ -42,6 +42,15 @@ All notable changes to Aphelion releases will be documented here.
   allocation-failure coverage for the new module.
 - Updated the build and release packages to link and bundle both `libssl` and
   `libcrypto`, and documented the new runtime dependency.
+- Made ACSL and ANSL TLS optional at build time through `APHELION_ENABLE_ACSL`
+  and `APHELION_ENABLE_ANSL_TLS`, both enabled by default. Minimal builds need
+  no OpenSSL headers, libraries, or runtime DLLs, and a missing feature reports
+  an explicit "unavailable in this build" diagnostic.
+- Fixed ANSL TLS builds against OpenSSL 4.x, which deprecates several
+  certificate helpers that the strict `-Werror` toolchains promote to errors.
+- Fixed the Makefile so a change to compiler or feature flags rebuilds objects
+  instead of silently reusing stale ones, and made `make clean` work on native
+  Windows toolchains without `rm`; both fixes have regression tests.
 - Added a single checked-in release identity in `include/aphelion/version.h`.
 - Added source, binary, tag, and package version consistency checks to release
   validation.
